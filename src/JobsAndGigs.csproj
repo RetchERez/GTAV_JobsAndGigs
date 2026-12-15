@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>JobsAndGigs</AssemblyName>
+    <RootNamespace>JobsAndGigs</RootNamespace>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>1.0.0</Version>
+    <!-- Keep SHVDN/LemonUI/iFruitAddon2 DLLs out of bin: players install them, we never ship them. -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="ScriptHookVDotNet3" Version="3.6.0" />
+    <PackageReference Include="LemonUI.SHVDN3" Version="2.2.0" />
+    <PackageReference Include="iFruitAddon2" Version="3.1.1" />
+  </ItemGroup>
+  <!-- Release builds leave the in-game test tools out entirely. Build with -p:DevTools=true for a test build. -->
+  <PropertyGroup Condition="'$(DevTools)' == 'true'">
+    <DefineConstants>$(DefineConstants);DEVTOOLS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DevTools)' == 'true'">
+    <EmbeddedResource Include="Dev\dev.json" LogicalName="JobsAndGigs.dev.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DevTools)' != 'true'">
+    <Compile Remove="Dev\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="JobsAndGigs.ini" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Content\stops.dat" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Content\lang\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Content\lang\en.json" LogicalName="JobsAndGigs.en.json" />
+  </ItemGroup>
+
+  <!--
+    Deploy: copies only our own files (dll, pdb for line numbers in the log, ini if missing, lang files) into <GtaVDir>\scripts.
+    GtaVDir comes from the git-ignored Directory.Build.props.user. Never copies game files or other mods' DLLs.
+  -->
+  <Target Name="DeployToGta" AfterTargets="Build" Condition="'$(GtaVDir)' != ''">
+    <Error Condition="!Exists('$(GtaVDir)')" Text="GtaVDir does not exist: $(GtaVDir). Fix it in Directory.Build.props.user." />
+    <MakeDir Directories="$(GtaVDir)\scripts" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb"
+          DestinationFolder="$(GtaVDir)\scripts" SkipUnchangedFiles="true" />
+    <!-- The INI is copied only if there isn't one yet, so your in-game settings (DevTools=true etc.) survive rebuilds. -->
+    <Copy SourceFiles="$(TargetDir)JobsAndGigs.ini" DestinationFolder="$(GtaVDir)\scripts"
+          Condition="!Exists('$(GtaVDir)\scripts\JobsAndGigs.ini')" />
+    <MakeDir Directories="$(GtaVDir)\scripts\JobsAndGigs" />
+    <!-- stops.dat is copied if missing or still an empty pre-M3 stub (< 2 KB), while preserving user-recorded additions. -->
+    <Copy SourceFiles="$(TargetDir)Content\stops.dat" DestinationFolder="$(GtaVDir)\scripts\JobsAndGigs"
+          Condition="!Exists('$(GtaVDir)\scripts\JobsAndGigs\stops.dat') Or $([System.IO.File]::ReadAllText('$(GtaVDir)\scripts\JobsAndGigs\stops.dat').Length) &lt; 2048" />
+    <!-- Languages: always update (en.json plus any translated language files). -->
+    <ItemGroup><LangFiles Include="$(TargetDir)Content\lang\*.json" /></ItemGroup>
+    <MakeDir Directories="$(GtaVDir)\scripts\JobsAndGigs\lang" />
+    <Copy SourceFiles="@(LangFiles)" DestinationFolder="$(GtaVDir)\scripts\JobsAndGigs\lang" SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="Deployed JobsAndGigs to $(GtaVDir)\scripts" />
+  </Target>
+</Project>

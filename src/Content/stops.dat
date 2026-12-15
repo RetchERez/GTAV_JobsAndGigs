@@ -1,0 +1,390 @@
+; Jobs & Gigs v1.0 stop database (design section 9.1 - 9.2).
+; Format: type | id | x | y | z | heading | flags | hours | extra
+; Types:  depot, restaurant, business, home, taxidest, taxirank, truckdest
+; Hours:  0-24 (or open-close like 20-4 for night venues)
+; Extra:  comma-separated key=value pairs (name=...,area=...,radius=...)
+
+; ============================================================================
+; DEPOT (Port of Los Santos - Jetsam Terminal, Buccaneer Way)
+; ============================================================================
+depot      | port_ls_office           | 1172.85 | -3108.62 |   5.80 |  90.0 | office      | 0-24 | name=Port of Los Santos Office,area=Terminal
+depot      | port_ls_truck            | 1199.87 | -3107.25 |   5.55 |  90.0 | truck       | 0-24 | name=Port Truck Yard,area=Terminal
+depot      | port_ls_trailer          | 1199.87 | -3122.50 |   5.55 |  90.0 | trailer     | 0-24 | name=Port Trailer Apron,area=Terminal
+
+; ============================================================================
+; TAXI RANKS (8 walk-up Strangr start points across Los Santos & Blaine County)
+; ============================================================================
+taxirank   | rank_lsia_term           | -1037.50 | -2737.50 |  20.17 | 330.0 | airport     | 0-24 | name=LSIA Departures Curb,area=Los Santos International
+taxirank   | rank_pillbox_station     |   213.40 |  -810.20 |  30.73 | 160.0 |             | 0-24 | name=Pillbox Hill Stand,area=Pillbox Hill
+taxirank   | rank_delperro_pier       | -1603.17 | -1044.72 |  13.05 | 140.0 | beach       | 0-24 | name=Del Perro Pier Stand,area=Del Perro
+taxirank   | rank_vinewood_blvd       |   295.40 |   180.20 | 104.30 | 160.0 |             | 0-24 | name=Vinewood Boulevard Stand,area=Downtown Vinewood
+taxirank   | rank_davis_med           |   298.80 | -1447.30 |  29.80 | 320.0 |             | 0-24 | name=Central LS Medical Stand,area=Davis
+taxirank   | rank_vespucci_beach      | -1336.50 | -1277.10 |   4.85 | 110.0 | beach       | 0-24 | name=Vespucci Beach Stand,area=Vespucci Beach
+taxirank   | rank_sandy_shores        |  1849.20 |  3672.10 |  33.78 | 210.0 |             | 0-24 | name=Sandy Shores Stand,area=Sandy Shores
+taxirank   | rank_paleto_blvd         |  -139.60 |  6348.20 |  31.49 | 315.0 |             | 0-24 | name=Paleto Boulevard Stand,area=Paleto Bay
+
+; ============================================================================
+; RESTAURANTS (44 Lukewarm pickup doors across Los Santos & Blaine County)
+; ============================================================================
+restaurant | rest_noodle_exchange     |   272.12 |  -964.79 |  29.30 |  42.0 |             | 7-23 | name=Noodle Exchange,area=Mission Row
+restaurant | rest_taco_libre          | -1169.86 | -1264.50 |   6.60 | 152.0 |             | 8-2  | name=Taco Libre,area=Vespucci Canals
+restaurant | rest_hornys_mirror       |  1241.25 |  -367.15 |  69.08 | 176.0 | burgershot  | 0-24 | name=Horny's Burgers,area=Mirror Park
+restaurant | rest_la_spada            | -1038.01 | -1396.84 |   5.55 |  84.0 |             | 11-23| name=La Spada Seafood,area=La Puerta
+restaurant | rest_sho_noodles         |  -798.27 |  -635.43 |  29.03 | 100.0 |             | 9-23 | name=S. Ho Noodle House,area=Little Seoul
+restaurant | rest_bs_vespucci         | -1191.80 |  -891.50 |  13.98 | 305.0 | burgershot  | 0-24 | name=Burger Shot,area=Vespucci Canals
+restaurant | rest_bs_strawberry       |    52.40 | -1478.90 |  29.28 | 230.0 | burgershot  | 0-24 | name=Bleeder Burgers,area=Strawberry
+restaurant | rest_upnatom_vinewood    |    80.76 |   273.01 | 110.21 | 160.0 | burgershot  | 0-24 | name=Up-n-Atom Burger,area=Downtown Vinewood
+restaurant | rest_upnatom_tataviam    |  2588.10 |   382.40 | 108.62 | 180.0 | burgershot  | 0-24 | name=Up-n-Atom Freeway,area=Tataviam Mountains
+restaurant | rest_cb_rockford         |  -512.40 |  -697.80 |  33.17 | 180.0 | cluckinbell | 7-23 | name=Fowl Play Chicken,area=Little Seoul
+restaurant | rest_cb_davis            |   156.90 | -1646.20 |  29.30 | 230.0 | cluckinbell | 8-2  | name=Cluckin' Takeout,area=Davis
+restaurant | rest_bean_legion         |   121.40 | -1036.80 |  29.28 | 340.0 |             | 6-21 | name=Bean Machine,area=Legion Square
+restaurant | rest_bean_eclipse        |  -628.10 |   235.60 |  81.88 | 180.0 |             | 6-22 | name=Bean Machine Eclipse,area=West Vinewood
+restaurant | rest_pizza_vinewood      |   287.60 |  -979.20 |  29.43 |   0.0 |             | 10-2 | name=Pizza This,area=Mission Row
+restaurant | rest_pizza_eastvw        |   538.60 |   101.40 |  96.54 | 160.0 |             | 10-2 | name=Pizza This Vinewood,area=East Vinewood
+restaurant | rest_mirror_tavern_kit   |  1217.94 |  -416.80 |  67.78 |  78.0 |             | 11-2 | name=Mirror Park Tavern Kitchen,area=Mirror Park
+restaurant | rest_gabriela_deli       |  1168.80 |  -290.90 |  69.00 | 329.0 |             | 7-22 | name=Gabriela's Deli,area=Mirror Park
+restaurant | rest_singletons_grill    |   221.60 |   307.50 | 105.57 | 194.0 |             | 12-2 | name=Singletons Grill,area=Downtown Vinewood
+restaurant | rest_eclipse_bistro      |   -84.96 |   235.74 | 100.56 |   2.0 |             | 11-1 | name=Eclipse Bistro,area=West Vinewood
+restaurant | rest_arirang_bbq         |  -690.75 |  -813.60 |  23.93 | 179.0 |             | 11-23| name=Arirang BBQ,area=Little Seoul
+restaurant | rest_vespucci_gelato     | -1283.40 | -1118.60 |   6.99 | 120.0 |             | 9-23 | name=Vespucci Boardwalk Cafe,area=Vespucci
+restaurant | rest_chumash_cafe        | -3167.40 |  1089.20 |  20.84 | 250.0 |             | 7-22 | name=Chumash Plaza Grill,area=Chumash
+restaurant | rest_hookies             | -2195.40 |  4290.60 |  49.17 |  60.0 |             | 10-23| name=Hookies Seafood,area=North Chumash
+restaurant | rest_yellow_jack         |  1982.40 |  3052.80 |  47.21 | 330.0 |             | 11-3 | name=Yellow Jack Kitchen,area=Grand Senora Desert
+restaurant | rest_rexs_diner          |  2542.60 |  2593.20 |  37.95 | 270.0 | burgershot  | 6-23 | name=Rex's Diner,area=Grand Senora Desert
+restaurant | rest_harmony_diner       |  1198.40 |  2708.80 |  38.22 | 180.0 |             | 6-23 | name=Route 68 Diner,area=Harmony
+restaurant | rest_bayview_diner       |  -689.40 |  5802.20 |  17.33 |  65.0 |             | 7-21 | name=Bayview Lodge Diner,area=Paleto Forest
+restaurant | rest_alta_deli           |    43.60 |  -998.40 |  29.35 | 160.0 |             | 7-21 | name=Atlee Street Sandwich,area=Strawberry
+
+; ============================================================================
+; BUSINESSES (64 shop/office/motel doors for Lukewarm deliveries)
+; ============================================================================
+business   | biz_carwash_handson      |    25.20 | -1391.98 |  28.91 |   0.0 |             | 7-21 | name=Hands On Car Wash,area=Strawberry
+business   | biz_shop_krapea          |   337.80 |  -777.29 |  29.27 |  69.0 |             | 8-21 | name=Krapea Home Store,area=Textile City
+business   | biz_motel_alta           |    62.95 |  -255.06 |  48.19 |  84.0 |             | 0-24 | name=Alta Motel Office,area=Alta
+business   | biz_liquor_brewers       |    98.90 | -1309.50 |  29.30 | 122.0 |             | 9-2  | name=Brewer's Drop Liquor,area=Strawberry
+business   | biz_autoshop_atomic      |   487.00 | -1878.30 |  26.20 | 272.0 |             | 7-20 | name=Atomic Service Center,area=Rancho
+business   | biz_bar_himen            |   494.20 | -1542.40 |  29.30 | 257.0 |             | 12-2 | name=Hi-Men Lounge,area=Rancho
+business   | biz_motel_bilingsgate    |   571.40 | -1741.20 |  29.30 | 335.0 |             | 0-24 | name=Bilingsgate Motel,area=Rancho
+business   | biz_mall_chamberlain     |    76.00 | -1393.20 |  29.40 | 100.0 |             | 8-21 | name=Chamberlain Mall,area=Strawberry
+business   | biz_fridgit_office       |   867.80 | -1639.70 |  30.20 | 103.0 |             | 6-20 | name=Fridgit Front Office,area=La Mesa
+business   | biz_pisswasser_office    |   930.40 | -1807.90 |  31.30 | 269.0 |             | 6-20 | name=Pisswasser Dispatch,area=La Mesa
+business   | biz_bagco_office         |   764.80 | -1355.10 |  26.40 | 103.0 |             | 7-19 | name=Los Santos Bag Co,area=La Mesa
+business   | biz_robs_murrieta        |  1136.30 |  -979.40 |  46.40 |  25.0 |             | 0-24 | name=Rob's Liquor Murrieta,area=Murrieta Heights
+business   | biz_motel_crownjewels    | -1308.91 |  -930.84 |  13.36 | 313.0 |             | 0-24 | name=Crown Jewels Motel,area=Del Perro
+business   | biz_robs_delperro        | -1487.55 |  -379.76 |  40.16 | 330.0 |             | 0-24 | name=Rob's Liquor Morningwood,area=Morningwood
+business   | biz_plaza_arirang        |  -693.50 |  -818.20 |  24.20 | 180.0 |             | 8-22 | name=Arirang Plaza Offices,area=Little Seoul
+business   | biz_pdm_dealership       |   -33.70 | -1102.10 |  26.42 |  70.0 |             | 8-21 | name=Premium Deluxe Motorsport,area=Pillbox Hill
+business   | biz_vanilla_office       |   129.20 | -1299.40 |  29.23 | 300.0 |             | 14-4 | name=Strawberry Club Office,area=Strawberry
+business   | biz_lifeinvader          | -1082.10 |  -247.60 |  37.76 | 210.0 | nodoorped   | 8-22 | name=Lifeinvader Reception,area=Rockford Hills
+business   | biz_weazel_news          |  -598.40 |  -929.80 |  23.86 |  90.0 | nodoorped   | 0-24 | name=Weazel News Desk,area=Little Seoul
+business   | biz_lombank_west         | -1579.60 |  -565.10 |  34.95 |  35.0 | nodoorped   | 7-21 | name=Lombank West Lobby,area=Del Perro
+business   | biz_weazel_plaza_biz     |  -905.20 |  -453.60 |  39.60 | 120.0 | nodoorped   | 7-21 | name=Weazel Plaza Concierge,area=Rockford Hills
+business   | biz_ponsonbys_rockford   |  -708.80 |  -152.40 |  37.41 | 120.0 |             | 9-21 | name=Ponsonbys Rockford,area=Rockford Hills
+business   | biz_ponsonbys_burton     |  -163.40 |  -303.20 |  39.73 | 250.0 |             | 9-21 | name=Ponsonbys Burton,area=Burton
+business   | biz_suburban_hawick      |   125.60 |  -223.80 |  54.56 | 340.0 |             | 9-21 | name=Suburban Hawick,area=Hawick
+business   | biz_suburban_delperro    | -1193.20 |  -768.40 |  17.32 | 215.0 |             | 9-21 | name=Suburban Vespucci,area=Vespucci
+business   | biz_binco_strawberry     |   425.40 |  -806.20 |  29.49 |  90.0 |             | 8-22 | name=Binco Textile City,area=Textile City
+business   | biz_binco_vespucci       |  -822.40 | -1073.60 |  11.33 | 210.0 |             | 8-22 | name=Binco Vespucci,area=Vespucci Canals
+business   | biz_ammunation_pillbox   |    18.60 | -1109.80 |  29.80 | 160.0 |             | 8-23 | name=Ammu-Nation Pillbox,area=Pillbox Hill
+business   | biz_ammunation_hawick    |   251.40 |   -49.20 |  69.94 |  70.0 |             | 8-23 | name=Ammu-Nation Hawick,area=Hawick
+business   | biz_ammunation_cypress   |   811.20 | -2151.80 |  29.62 |   0.0 |             | 8-23 | name=Ammu-Nation Cypress,area=Cypress Flats
+business   | biz_ammunation_morning   | -1306.40 |  -394.20 |  36.70 |  75.0 |             | 8-23 | name=Ammu-Nation Morningwood,area=Morningwood
+business   | biz_lsc_burton           |  -359.80 |  -133.40 |  38.68 |  70.0 |             | 7-23 | name=LS Customs Burton,area=Burton
+business   | biz_lsc_lsia             | -1145.60 | -1991.40 |  13.16 | 135.0 |             | 7-23 | name=LS Customs Greenwich,area=Los Santos International
+business   | biz_lsc_lamesa           |   726.40 | -1088.80 |  22.17 | 270.0 |             | 7-23 | name=LS Customs La Mesa,area=La Mesa
+business   | biz_barber_vespucci      |  -815.20 |  -184.60 |  37.57 | 120.0 |             | 9-20 | name=Bob Mulet Salon,area=Rockford Hills
+business   | biz_barber_hawick        |   -32.40 |  -151.80 |  57.08 | 340.0 |             | 9-21 | name=Hair on Hawick,area=Hawick
+business   | biz_tattoo_vinewood      |   322.60 |   180.40 | 103.59 | 160.0 |             | 10-23| name=Blazing Tattoo,area=Downtown Vinewood
+business   | biz_tattoo_vespucci      | -1154.20 | -1425.60 |   4.95 |  35.0 |             | 10-23| name=Ink Inc Vespucci,area=Vespucci Beach
+business   | biz_ltd_grove            |   -48.20 | -1757.80 |  29.42 |  50.0 |             | 0-24 | name=LTD Gasoline Davis,area=Davis
+business   | biz_ltd_mirror           |  1163.40 |  -323.80 |  69.21 | 100.0 |             | 0-24 | name=LTD Mirror Park,area=Mirror Park
+business   | biz_ltd_little_seoul     |  -707.60 |  -914.20 |  19.22 |  90.0 |             | 0-24 | name=LTD Little Seoul,area=Little Seoul
+business   | biz_247_strawberry       |    25.70 | -1347.30 |  29.50 | 270.0 |             | 0-24 | name=24/7 Innocence Blvd,area=Strawberry
+business   | biz_247_vinewood         |   373.80 |   325.90 | 103.57 | 255.0 |             | 0-24 | name=24/7 Clinton Ave,area=Downtown Vinewood
+business   | biz_pinkcage_motel       |   324.40 |  -207.80 |  54.09 | 160.0 |             | 0-24 | name=Pink Cage Motel Office,area=Alta
+business   | biz_vespucci_masks       | -1337.20 | -1278.40 |   4.87 | 110.0 |             | 9-22 | name=Vespucci Movie Masks,area=Vespucci Beach
+business   | biz_smoke_on_water       | -1171.60 | -1572.40 |   4.66 | 125.0 |             | 9-22 | name=Smoke on the Water,area=Vespucci Beach
+business   | biz_chumash_247          | -3241.90 |  1001.40 |  12.83 | 355.0 |             | 0-24 | name=24/7 Barbareno Rd,area=Chumash
+business   | biz_chumash_robs         | -2968.20 |   390.80 |  15.04 |  85.0 |             | 0-24 | name=Rob's Liquor Great Ocean,area=Banham Canyon
+business   | biz_harmony_motel        |  1142.80 |  2664.20 |  38.16 |   0.0 |             | 0-24 | name=Harmony Motel Office,area=Harmony
+business   | biz_harmony_lsc          |  1175.20 |  2645.80 |  37.75 |   0.0 |             | 7-22 | name=Beeker's & Route 68 Garage,area=Harmony
+business   | biz_youtool_senora       |  2747.80 |  3472.60 |  55.67 | 250.0 |             | 6-21 | name=You Tool Hardware,area=Grand Senora Desert
+business   | biz_sandy_liquor         |  1392.60 |  3604.80 |  34.98 | 200.0 |             | 8-2  | name=Ace Liquor Mart,area=Sandy Shores
+business   | biz_grapeseed_discount   |  1693.60 |  4822.80 |  42.06 |  95.0 |             | 8-21 | name=Discount Store Grapeseed,area=Grapeseed
+business   | biz_paleto_dreamview     |   -97.40 |  6327.80 |  31.49 | 225.0 |             | 0-24 | name=Dream View Motel,area=Paleto Bay
+business   | biz_paleto_hardware      |  -330.20 |  6083.60 |  31.45 | 225.0 |             | 7-21 | name=Ammu-Nation & Supply Paleto,area=Paleto Bay
+
+; ============================================================================
+; HOMES (154 residential doors & apartment entrances across all districts)
+; ============================================================================
+; --- Strawberry, Davis & Chamberlain Hills (22) ---
+home       | home_straw_forum_01      |   -14.30 | -1441.80 |  31.10 | 180.0 |             | 0-24 | name=Forum Drive House,area=Strawberry
+home       | home_straw_forum_02      |   -28.60 | -1434.20 |  31.12 | 180.0 | nodoorped   | 0-24 | name=Forum Drive Apartments,area=Strawberry
+home       | home_davis_grove_01      |    86.40 | -1959.20 |  20.75 | 320.0 |             | 0-24 | name=Grove Street Cul-de-Sac,area=Davis
+home       | home_davis_grove_02      |   114.20 | -1960.80 |  21.33 |  20.0 |             | 0-24 | name=Grove Street Porch,area=Davis
+home       | home_davis_grove_03      |   126.80 | -1929.60 |  21.38 | 120.0 |             | 0-24 | name=Grove Street Bungalow,area=Davis
+home       | home_davis_grove_04      |    72.10 | -1938.40 |  21.37 | 220.0 |             | 0-24 | name=Grove Street West House,area=Davis
+home       | home_davis_cov_01        |   118.60 | -1886.40 |  23.93 | 320.0 |             | 0-24 | name=Covenant Avenue Home,area=Davis
+home       | home_davis_cov_02        |   156.20 | -1862.10 |  25.25 | 140.0 |             | 0-24 | name=Covenant East Duplex,area=Davis
+home       | home_davis_roy_01        |   312.60 | -1748.20 |  29.30 | 230.0 |             | 0-24 | name=Roy Lowenstein Cottage,area=Davis
+home       | home_chamb_apt_01        |  -142.80 | -1596.40 |  34.80 |  50.0 | nodoorped   | 0-24 | name=Chamberlain Hills Walkup,area=Chamberlain Hills
+home       | home_chamb_apt_02        |  -168.40 | -1632.20 |  33.60 | 230.0 | nodoorped   | 0-24 | name=Crystal Heights Courtyard,area=Chamberlain Hills
+home       | home_chamb_house_01      |   -84.20 | -1536.80 |  33.90 | 140.0 |             | 0-24 | name=Strawberry Ave Residence,area=Chamberlain Hills
+home       | home_rancho_jamestown_01 |   416.80 | -1864.20 |  26.80 | 140.0 |             | 0-24 | name=Jamestown Street Home,area=Rancho
+home       | home_rancho_jamestown_02 |   452.40 | -1832.60 |  28.10 | 320.0 |             | 0-24 | name=Rancho Bungalow,area=Rancho
+home       | home_rancho_projects_01  |   334.60 | -2038.40 |  21.30 |  50.0 | nodoorped   | 0-24 | name=Rancho Courtyard Apt,area=Rancho
+
+; --- Vespucci, Vespucci Canals & La Puerta (20) ---
+home       | home_vesp_prosperity_01  | -1148.40 | -1522.60 |   4.40 |  35.0 | nodoorped   | 0-24 | name=Prosperity Walk Apartments,area=Vespucci Beach
+home       | home_vesp_magellan_01    | -1264.20 | -1368.40 |   4.30 | 110.0 | nodoorped   | 0-24 | name=Magellan Ave Beach Flat,area=Vespucci Beach
+home       | home_vesp_goma_01        | -1218.60 | -1214.20 |   7.68 | 200.0 |             | 0-24 | name=Goma Street Townhouse,area=Vespucci Canals
+home       | home_vesp_canal_01       | -1105.40 | -1062.80 |   2.15 | 120.0 |             | 0-24 | name=Invention Ct Canal House,area=Vespucci Canals
+home       | home_vesp_canal_02       | -1072.80 | -1034.60 |   2.15 | 300.0 |             | 0-24 | name=Imagination Ct Patio,area=Vespucci Canals
+home       | home_vesp_canal_03       | -1042.20 | -1098.40 |   2.15 | 210.0 |             | 0-24 | name=Bay City Canal Duplex,area=Vespucci Canals
+home       | home_vesp_canal_04       | -1126.40 | -1158.20 |   2.15 |  30.0 |             | 0-24 | name=Vitus Street Residence,area=Vespucci Canals
+home       | home_vesp_canal_05       |  -984.60 | -1142.80 |   2.15 | 120.0 |             | 0-24 | name=Palomino Canal Home,area=Vespucci Canals
+home       | home_vesp_canal_06       |  -956.20 | -1078.40 |   2.15 | 300.0 |             | 0-24 | name=Cortes Street Townhouse,area=Vespucci Canals
+home       | home_vesp_shank_01       | -1068.40 | -1638.20 |   4.50 |  35.0 | nodoorped   | 0-24 | name=Marina Walk Apartments,area=La Puerta
+home       | home_lapuerta_tackle_01  | -1012.60 | -1518.40 |   5.20 | 125.0 |             | 0-24 | name=Tackle Street Loft,area=La Puerta
+home       | home_lapuerta_baycity_01 |  -968.20 | -1434.80 |   5.10 | 300.0 | nodoorped   | 0-24 | name=Puerto Del Sol Marina Apt,area=La Puerta
+
+; --- Del Perro, Morningwood & Little Seoul (20) ---
+home       | home_morning_cougar_01   | -1512.40 |  -342.60 |  46.20 | 140.0 |             | 0-24 | name=Cougar Avenue Residence,area=Morningwood
+home       | home_seoul_calais_01     |  -764.20 |  -754.80 |  27.80 |  90.0 | nodoorped   | 0-24 | name=Calais Court Apartments,area=Little Seoul
+home       | home_integrity_way_01    |   -47.60 |  -585.40 |  37.95 |  70.0 | nodoorped   | 0-24 | name=4 Integrity Way Lobby,area=Pillbox Hill
+home       | home_tinsel_towers       |  -618.20 |    38.40 |  43.59 | 180.0 | nodoorped   | 0-24 | name=Tinsel Towers Lobby,area=Little Seoul
+home       | home_eclipse_towers      |  -773.80 |   312.40 |  85.70 | 180.0 | nodoorped   | 0-24 | name=Eclipse Towers Concierge,area=West Vinewood
+
+; --- Rockford Hills, Richman & Burton (20) ---
+home       | home_rockford_portola_01 |  -814.60 |   178.40 |  72.15 | 110.0 |             | 0-24 | name=Portola Drive Residence,area=Rockford Hills
+home       | home_rockford_milton_01  |  -896.40 |    44.20 |  49.10 |  35.0 |             | 0-24 | name=Milton Road Estate,area=Rockford Hills
+home       | home_richman_sam_austin  | -1534.80 |    88.40 |  56.70 | 135.0 |             | 0-24 | name=Sam Austin Drive Estate,area=Richman
+home       | home_richman_north_01    | -1218.60 |   448.20 |  90.40 | 180.0 |             | 0-24 | name=North Sheldon Manor,area=Richman
+home       | home_richman_glen_02     | -1664.20 |   388.40 |  88.90 | 210.0 |             | 0-24 | name=Harlow Drive Villa,area=Richman Glen
+home       | home_hawick_ave_01       |   -46.20 |   -58.40 |  61.20 | 160.0 | nodoorped   | 0-24 | name=Hawick Ave Walkup,area=Hawick
+home       | home_alta_spanish_01     |   188.40 |  -142.60 |  58.20 |  70.0 | nodoorped   | 0-24 | name=Power Street Apartments,area=Alta
+
+; --- Vinewood & Vinewood Hills (24) ---
+home       | home_vw_whispymound_01   |   118.40 |   562.80 | 183.90 |  10.0 |             | 0-24 | name=Whispymound Drive House,area=Vinewood Hills
+home       | home_vw_normandy_01      |  -472.60 |   538.40 | 121.20 | 355.0 |             | 0-24 | name=Normandy Drive Residence,area=Vinewood Hills
+home       | home_vw_hillcrest_01     |  -678.40 |   586.20 | 144.60 | 180.0 |             | 0-24 | name=Hillcrest Ave Modern,area=Vinewood Hills
+home       | home_vw_hillcrest_02     |  -762.80 |   618.40 | 144.10 |   0.0 |             | 0-24 | name=Hillcrest Ridge Home,area=Vinewood Hills
+home       | home_vw_stilt_conker_01  |   234.60 |   672.40 | 189.60 | 210.0 |             | 0-24 | name=Conker Avenue Stilt Home,area=Vinewood Hills
+home       | home_vw_madwayne_01      |  -964.20 |   492.80 |  82.10 |  90.0 |             | 0-24 | name=Mad Wayne Thunder Villa,area=Vinewood Hills
+home       | home_vw_hangman_01       | -1112.40 |   584.60 | 103.80 | 210.0 |             | 0-24 | name=Hangman Ave House,area=Vinewood Hills
+home       | home_vw_acejones_01      | -1342.80 |   612.40 | 134.20 |  45.0 |             | 0-24 | name=Ace Jones Drive Overlook,area=Vinewood Hills
+home       | home_vw_coxway_01        |  -312.40 |   432.80 | 109.80 | 160.0 |             | 0-24 | name=Cox Way Bungalow,area=Vinewood Hills
+home       | home_vw_didion_01        |   -64.20 |   378.40 | 112.60 | 180.0 |             | 0-24 | name=Didion Drive Duplex,area=West Vinewood
+home       | home_vw_clinton_02       |   446.20 |   236.40 | 103.20 |  70.0 | nodoorped   | 0-24 | name=Clinton East Walkup,area=Downtown Vinewood
+
+; --- Mirror Park, El Burro Heights & East LS (18) ---
+home       | home_mirror_nikola_01    |  1304.20 |  -528.60 |  71.46 | 340.0 |             | 0-24 | name=Nikola Avenue Craftsman,area=Mirror Park
+home       | home_mirror_west_01      |  1060.80 |  -378.40 |  68.23 | 210.0 |             | 0-24 | name=West Mirror Drive Home,area=Mirror Park
+home       | home_mirror_west_02      |  1028.40 |  -422.60 |  65.95 | 120.0 |             | 0-24 | name=West Mirror Cul-de-Sac,area=Mirror Park
+home       | home_mirror_east_01      |  1202.60 |  -598.40 |  64.80 | 280.0 |             | 0-24 | name=East Mirror Lake House,area=Mirror Park
+home       | home_mirror_east_02      |  1252.40 |  -646.20 |  68.40 |  20.0 |             | 0-24 | name=Bridge View Cottage,area=Mirror Park
+home       | home_mirror_blvd_01      |   980.40 |  -506.20 |  61.20 | 300.0 |             | 0-24 | name=Mirror Park Blvd Duplex,area=Mirror Park
+home       | home_elburro_fudge_01    |  1286.40 | -1604.20 |  54.20 | 210.0 |             | 0-24 | name=Fudge Lane Shack,area=El Burro Heights
+home       | home_elburro_sustancia   |  1368.20 | -1522.40 |  57.90 | 195.0 |             | 0-24 | name=Sustancia Road Cottage,area=El Burro Heights
+
+; --- Chumash, Harmony & Route 68 (14) ---
+home       | home_chumash_barbareno_1 | -3192.40 |  1148.60 |   9.65 |  80.0 |             | 0-24 | name=Barbareno Beach House,area=Chumash
+home       | home_chumash_barbareno_2 | -3146.80 |  1042.20 |  20.85 | 250.0 |             | 0-24 | name=Barbareno Bluff Cottage,area=Chumash
+home       | home_chumash_ineseno_01  | -3042.60 |   624.80 |   7.50 |  60.0 |             | 0-24 | name=Ineseno Road Beachfront,area=Banham Canyon
+home       | home_chumash_ineseno_02  | -3084.20 |   732.40 |  19.80 | 235.0 |             | 0-24 | name=Great Ocean Bungalow,area=Chumash
+home       | home_chumash_north_01    | -2568.40 |  2318.60 |  33.06 |  90.0 |             | 0-24 | name=Lago Zancudo Cabin,area=Lago Zancudo
+home       | home_tongva_valley_01    | -1518.40 |  1514.20 | 115.29 |  80.0 |             | 0-24 | name=Tongva Creek Ranch,area=Tongva Valley
+home       | home_vineyard_cottage    | -1886.40 |  2048.20 | 140.98 | 340.0 |             | 0-24 | name=Marlowe Vineyard Guesthouse,area=Tongva Hills
+home       | home_harmony_joshua_01   |  1038.40 |  2668.20 |  39.55 |   0.0 |             | 0-24 | name=Route 68 Trailer Home,area=Harmony
+home       | home_harmony_joshua_02   |   968.20 |  2712.40 |  40.20 | 180.0 |             | 0-24 | name=Harmony Desert Ranch,area=Harmony
+home       | home_harmony_east_01     |  1248.60 |  2736.40 |  38.00 | 180.0 |             | 0-24 | name=Harmony East Mobile Home,area=Harmony
+home       | home_rt68_chaparral_01   |   246.80 |  2598.40 |  45.10 |  10.0 |             | 0-24 | name=Route 68 Farmhouse,area=Great Chaparral
+home       | home_rt68_chaparral_02   |   584.20 |  2742.60 |  42.05 | 185.0 |             | 0-24 | name=Dollar Pills Road House,area=Harmony
+home       | home_senora_panorama_01  |  1764.20 |  3322.80 |  41.20 | 295.0 |             | 0-24 | name=Panorama Drive Trailer,area=Grand Senora Desert
+home       | home_senora_catclaw_01   |  2342.60 |  3128.40 |  48.20 | 175.0 |             | 0-24 | name=Cat-Claw Ave Homestead,area=Grand Senora Desert
+
+; --- Sandy Shores, Grapeseed & Paleto Bay (36) ---
+home       | home_sandy_zancudo_01    |  1896.40 |  3714.80 |  32.80 | 120.0 |             | 0-24 | name=Zancudo Ave Trailer,area=Sandy Shores
+home       | home_sandy_alhambra_02   |  1778.40 |  3824.60 |  34.40 |  30.0 |             | 0-24 | name=Alhambra North Porch,area=Sandy Shores
+home       | home_sandy_marina_01     |  1718.60 |  3868.40 |  34.80 | 210.0 |             | 0-24 | name=Marina Drive Cottage,area=Sandy Shores
+home       | home_sandy_marina_02     |  1642.40 |  3828.20 |  35.10 | 120.0 |             | 0-24 | name=Marina West Trailer,area=Sandy Shores
+home       | home_sandy_armadillo_01  |  1972.80 |  3818.40 |  32.40 |  30.0 |             | 0-24 | name=Armadillo Ave Trailer,area=Sandy Shores
+home       | home_sandy_cholla_01     |  1876.20 |  3878.40 |  33.00 | 210.0 |             | 0-24 | name=Cholla Springs Bungalow,area=Sandy Shores
+home       | home_sandy_niland_01     |  1904.60 |  3912.40 |  33.10 |  25.0 |             | 0-24 | name=Niland Ave Mobile Home,area=Sandy Shores
+home       | home_stab_city_01        |    62.40 |  3708.60 |  39.75 |  60.0 |             | 0-24 | name=Calafia Shore Trailer,area=Alamo Sea
+home       | home_grapeseed_main_01   |  1662.40 |  4772.80 |  42.00 |  90.0 |             | 0-24 | name=Grapeseed Main Farmhouse,area=Grapeseed
+home       | home_grapeseed_joad_02   |  2018.40 |  4982.60 |  41.30 | 135.0 |             | 0-24 | name=Seaview Road Farmstead,area=Grapeseed
+home       | home_grapeseed_alamo_01  |  1334.60 |  4322.40 |  38.10 | 175.0 |             | 0-24 | name=North Alamo Dock Cabin,area=Galilee
+home       | home_paleto_procopio_01  |  -268.40 |  6398.20 |  31.45 | 135.0 |             | 0-24 | name=Procopio Drive Bungalow,area=Paleto Bay
+home       | home_paleto_procopio_02  |  -214.60 |  6446.80 |  31.30 | 315.0 |             | 0-24 | name=Procopio Beach Cottage,area=Paleto Bay
+home       | home_paleto_duluoz_01    |  -312.80 |  6314.60 |  31.50 | 225.0 |             | 0-24 | name=Duluoz Ave Residence,area=Paleto Bay
+home       | home_paleto_cove_01      | -1582.40 |  5168.20 |  19.60 |  30.0 |             | 0-24 | name=Paleto Cove Cabin,area=Paleto Cove
+home       | home_chumash_north_02    | -2172.60 |  4268.40 |  49.00 | 240.0 |             | 0-24 | name=North Chumash Hwy House,area=North Chumash
+home       | home_gordo_lighthouse    |  3312.40 |  5176.20 |  19.60 | 240.0 |             | 0-24 | name=El Gordo Lighthouse House,area=Mount Gordo
+home       | home_senora_route13_01   |  2468.20 |  4098.40 |  38.06 | 245.0 |             | 0-24 | name=Senora Rd Homestead,area=Grapeseed
+home       | home_senora_joshua_01    |  1422.60 |  3658.40 |  34.50 |  20.0 |             | 0-24 | name=Joshua Road Shack,area=Sandy Shores
+home       | home_alamo_calafia_01    |   716.40 |  4178.20 |  40.70 | 180.0 |             | 0-24 | name=Calafia Lakefront House,area=Alamo Sea
+
+; ============================================================================
+; TAXI DESTINATIONS (124 typed Strangr drop-offs: airport, hotel, bar, club, beach, office, landmark)
+; ============================================================================
+; --- Airports & Transit (10) ---
+taxidest   | td_lsia_departures       | -1037.50 | -2737.50 |  20.17 | 330.0 | airport     | 0-24 | name=LSIA Departures,area=Los Santos International
+taxidest   | td_lsia_arrivals         | -1042.80 | -2745.20 |  13.80 | 330.0 | airport     | 0-24 | name=LSIA Lower Arrivals,area=Los Santos International
+taxidest   | td_lsia_greenwich        |  -952.12 | -2545.18 |  20.31 | 150.0 | airport     | 0-24 | name=LSIA East Terminal,area=Los Santos International
+taxidest   | td_lsia_metro            |  -889.20 | -2316.40 |   9.50 | 240.0 | airport     | 0-24 | name=LSIA Transit Station,area=Los Santos International
+taxidest   | td_sandy_airfield        |  1746.20 |  3294.80 |  41.15 | 195.0 | airport     | 0-24 | name=Sandy Shores Airfield,area=Sandy Shores
+taxidest   | td_mckenzie_field        |  2132.40 |  4782.60 |  40.97 |  25.0 | airport     | 0-24 | name=McKenzie Airfield,area=Grapeseed
+taxidest   | td_dashound_bus          |   453.20 |  -635.80 |  28.50 | 260.0 | airport     | 0-24 | name=Dashound Bus Center,area=Textile City
+taxidest   | td_vespucci_heli         |  -745.60 | -1434.20 |   5.00 | 140.0 | airport     | 0-24 | name=Higgins Helitours,area=La Puerta
+
+; --- Hotels & Motels (18) ---
+taxidest   | td_hotel_richman         | -1285.00 |   294.00 |  64.90 | 150.0 | hotel       | 0-24 | name=The Richman Hotel,area=Richman
+taxidest   | td_hotel_opium_nights    |  -774.20 | -2268.40 |  13.10 |  60.0 | hotel       | 0-24 | name=Opium Nights Airport Hotel,area=Los Santos International
+taxidest   | td_hotel_banner          |  -268.60 |  -896.40 |  31.20 | 160.0 | hotel       | 0-24 | name=Banner Hotel & Spa,area=Pillbox Hill
+taxidest   | td_hotel_pegasus         | -1148.60 |  -152.40 |  39.40 | 120.0 | hotel       | 0-24 | name=Pegasus Concierge Hotel,area=Rockford Hills
+taxidest   | td_hotel_pinkcage        |   324.40 |  -207.80 |  54.09 | 160.0 | hotel       | 0-24 | name=The Pink Cage Motel,area=Alta
+taxidest   | td_hotel_alta            |    62.95 |  -255.06 |  48.19 |  84.0 | hotel       | 0-24 | name=Alta Motel,area=Alta
+taxidest   | td_hotel_bilingsgate     |   571.40 | -1741.20 |  29.30 | 335.0 | hotel       | 0-24 | name=Bilingsgate Motel,area=Rancho
+taxidest   | td_hotel_crownjewels     | -1308.91 |  -930.84 |  13.36 | 313.0 | hotel       | 0-24 | name=Crown Jewels Motel,area=Del Perro
+taxidest   | td_hotel_harmony         |  1142.80 |  2664.20 |  38.16 |   0.0 | hotel       | 0-24 | name=Motor Motel Harmony,area=Harmony
+taxidest   | td_hotel_dreamview       |   -97.40 |  6327.80 |  31.49 | 225.0 | hotel       | 0-24 | name=Dream View Motel,area=Paleto Bay
+taxidest   | td_hotel_bayview         |  -689.40 |  5802.20 |  17.33 |  65.0 | hotel       | 0-24 | name=Bayview Lodge,area=Paleto Forest
+taxidest   | td_hotel_chumash_inn     | -3062.40 |   662.80 |  11.60 | 240.0 | hotel       | 0-24 | name=Pacific Bluffs Resort,area=Pacific Bluffs
+taxidest   | td_hotel_tongva_resort   | -1892.40 |  2062.80 | 140.90 | 340.0 | hotel       | 0-24 | name=Marlowe Tasting Villa,area=Tongva Hills
+
+; --- Bars & Nightclubs (24 - weighted heavily at night 20-4) ---
+taxidest   | td_club_cockatoos        |  -430.12 |   -24.40 |  46.23 | 274.0 | club        | 20-4 | name=Cockatoos Nightclub,area=Burton
+taxidest   | td_club_hornbills        |  -386.78 |   220.33 |  83.79 |   6.0 | club        | 20-4 | name=Hornbill's Club,area=West Vinewood
+taxidest   | td_club_bahamamamas      | -1389.47 |  -586.25 |  30.26 |  10.0 | club        | 20-4 | name=Bahama Mamas West,area=Del Perro
+taxidest   | td_club_tequilala        |  -564.80 |   276.40 |  83.12 | 175.0 | club        | 19-4 | name=Tequi-la-la,area=West Vinewood
+taxidest   | td_club_vanilla          |   132.40 | -1305.60 |  29.20 | 300.0 | club        | 18-4 | name=Vanilla Unicorn,area=Strawberry
+taxidest   | td_club_split_sides      |  -430.60 |   261.80 |  83.00 | 175.0 | club        | 19-3 | name=Split Sides West,area=West Vinewood
+taxidest   | td_club_hen_house        |  -296.80 |  6256.40 |  31.49 | 225.0 | club        | 18-4 | name=The Hen House,area=Paleto Bay
+taxidest   | td_bar_singletons        |   221.60 |   307.50 | 105.57 | 194.0 | bar         | 14-4 | name=Singletons Bar,area=Downtown Vinewood
+taxidest   | td_bar_eclipse_lounge    |   -84.96 |   235.74 | 100.56 |   2.0 | bar         | 16-4 | name=Eclipse Lounge,area=West Vinewood
+taxidest   | td_bar_mirror_tavern     |  1217.94 |  -416.80 |  67.78 |  78.0 | bar         | 12-3 | name=Mirror Park Tavern,area=Mirror Park
+taxidest   | td_bar_himen             |   494.20 | -1542.40 |  29.30 | 257.0 | bar         | 15-3 | name=Hi-Men Bar,area=Rancho
+taxidest   | td_bar_yellow_jack       |  1982.40 |  3052.80 |  47.21 | 330.0 | bar         | 12-4 | name=Yellow Jack Inn,area=Grand Senora Desert
+taxidest   | td_bar_little_seoul      |  -748.60 |  -786.20 |  25.40 | 180.0 | bar         | 16-3 | name=Little Seoul Karaoke Bar,area=Little Seoul
+taxidest   | td_bar_chumash_tap       | -3156.20 |  1076.40 |  20.80 | 250.0 | bar         | 13-2 | name=Chumash Taproom,area=Chumash
+taxidest   | td_bar_hookies           | -2195.40 |  4290.60 |  49.17 |  60.0 | bar         | 12-2 | name=Hookies Roadhouse,area=North Chumash
+
+; --- Beaches, Piers & Parks (18) ---
+taxidest   | td_beach_delperro_pier   | -1603.17 | -1044.72 |  13.05 | 140.0 | beach       | 0-24 | name=Del Perro Pier Entrance,area=Del Perro
+taxidest   | td_beach_ferris_wheel    | -1664.80 | -1118.40 |  13.10 |  50.0 | beach       | 8-24 | name=Pleasure Pier Midway,area=Del Perro
+taxidest   | td_beach_vespucci_gym    | -1202.40 | -1568.20 |   4.60 | 125.0 | beach       | 6-22 | name=Muscle Sands Gym,area=Vespucci Beach
+taxidest   | td_beach_vespucci_skate  | -1368.40 | -1398.20 |   3.90 | 110.0 | beach       | 6-23 | name=Vespucci Skatepark,area=Vespucci Beach
+taxidest   | td_beach_vespucci_north  | -1442.60 | -1184.20 |   3.50 | 120.0 | beach       | 6-23 | name=Vespucci Lifeguard Plaza,area=Vespucci Beach
+taxidest   | td_beach_pacific_bluffs  | -2956.40 |   442.80 |  15.20 |  85.0 | beach       | 6-22 | name=Pacific Bluffs Overlook,area=Pacific Bluffs
+taxidest   | td_beach_chumash_pier    | -3268.40 |   964.20 |   8.35 |  85.0 | beach       | 6-23 | name=Chumash Pier,area=Chumash
+taxidest   | td_beach_paleto_cove     | -1598.40 |  5202.60 |   4.30 |  30.0 | beach       | 6-21 | name=Paleto Cove Shore,area=Paleto Cove
+taxidest   | td_beach_alamo_marina    |  1308.40 |  4226.80 |  33.90 | 170.0 | beach       | 6-22 | name=Galilee Boat Launch,area=Alamo Sea
+taxidest   | td_beach_palomino        |  2582.40 |   512.60 |  44.80 |  90.0 | beach       | 7-20 | name=Tataviam Trailhead,area=Tataviam Mountains
+taxidest   | td_beach_mirror_lake     |  1094.60 |  -564.20 |  56.80 | 180.0 | beach       | 6-23 | name=Mirror Park Lakefront,area=Mirror Park
+taxidest   | td_beach_legion_park     |   195.40 |  -934.20 |  30.69 | 145.0 | beach       | 0-24 | name=Legion Square Plaza,area=Legion Square
+taxidest   | td_beach_golf_club       | -1366.80 |    56.40 |  54.10 |  95.0 | beach       | 6-20 | name=Los Santos Golf Club,area=Richman
+taxidest   | td_beach_galileo_park    |  -413.83 |  1173.76 | 325.85 | 165.0 | beach       | 6-24 | name=Galileo Observatory,area=Vinewood Hills
+
+; --- Offices, Civic & Commercial Centers (26) ---
+taxidest   | td_office_union_dep      |     5.60 |  -707.20 |  45.97 | 250.0 | office      | 6-20 | name=Union Depository Plaza,area=Pillbox Hill
+taxidest   | td_office_lombank        | -1579.60 |  -565.10 |  34.95 |  35.0 | office      | 6-21 | name=Lombank West,area=Del Perro
+taxidest   | td_office_lifeinvader    | -1082.10 |  -247.60 |  37.76 | 210.0 | office      | 7-22 | name=Lifeinvader Campus,area=Rockford Hills
+taxidest   | td_office_weazel_plaza   |  -905.20 |  -453.60 |  39.60 | 120.0 | office      | 6-21 | name=Weazel Plaza,area=Rockford Hills
+taxidest   | td_office_weazel_news    |  -598.40 |  -929.80 |  23.86 |  90.0 | office      | 0-24 | name=Weazel News Studios,area=Little Seoul
+taxidest   | td_office_city_hall      |  -544.80 |  -204.20 |  38.22 | 210.0 | office      | 7-19 | name=Rockford City Hall,area=Burton
+taxidest   | td_office_courthouse     |   234.60 |  -412.40 |  48.11 | 340.0 | office      | 7-19 | name=Los Santos Courthouse,area=Alta
+taxidest   | td_office_pillbox_med    |   298.40 |  -584.60 |  43.26 |  70.0 | office      | 0-24 | name=Pillbox Hill Medical,area=Pillbox Hill
+taxidest   | td_office_mount_zonah    |  -449.60 |  -340.80 |  34.50 |  80.0 | office      | 0-24 | name=Mount Zonah Medical,area=Rockford Hills
+taxidest   | td_office_st_fiacre      |  1151.20 | -1529.60 |  35.37 | 330.0 | office      | 0-24 | name=St Fiacre Hospital,area=El Burro Heights
+taxidest   | td_office_pacific_std    |   231.60 |   214.80 | 106.28 | 160.0 | office      | 8-19 | name=Pacific Standard Bank,area=Downtown Vinewood
+taxidest   | td_office_fleeca_hawick  |   314.20 |  -278.60 |  54.17 | 340.0 | office      | 8-19 | name=Fleeca Bank Alta,area=Alta
+taxidest   | td_office_fleeca_ocean   | -2962.60 |   482.80 |  15.70 |  85.0 | office      | 8-19 | name=Fleeca Great Ocean,area=Banham Canyon
+taxidest   | td_office_blaine_bank    |  -112.40 |  6462.80 |  31.63 | 135.0 | office      | 8-19 | name=Blaine County Savings,area=Paleto Bay
+taxidest   | td_office_mission_pd     |   428.20 |  -981.60 |  30.71 |  90.0 | office      | 0-24 | name=Mission Row Precinct,area=Mission Row
+taxidest   | td_office_vespucci_pd    | -1092.40 |  -808.60 |  19.28 |  35.0 | office      | 0-24 | name=Vespucci Precinct,area=Vespucci
+taxidest   | td_office_paleto_sheriff |  -442.80 |  6016.40 |  31.72 | 315.0 | office      | 0-24 | name=Paleto Bay Sheriff,area=Paleto Bay
+taxidest   | td_office_sandy_med      |  1839.40 |  3672.80 |  34.28 | 210.0 | office      | 0-24 | name=Sandy Shores Medical,area=Sandy Shores
+taxidest   | td_office_port_authority |  1172.85 | -3108.62 |   5.80 |  90.0 | office      | 6-20 | name=Port Logistics HQ,area=Terminal
+taxidest   | td_office_murrieta_oil   |  1456.40 | -1924.80 |  71.40 | 290.0 | office      | 6-19 | name=El Burro Field Office,area=El Burro Heights
+taxidest   | td_office_palmer_power   |  2724.60 |  1368.40 |  24.52 |  90.0 | office      | 6-20 | name=Palmer-Taylor Administration,area=Palmer-Taylor Power Station
+taxidest   | td_office_university     | -1604.20 |   204.80 |  59.20 | 300.0 | office      | 7-22 | name=ULSA Campus Main Gate,area=Richman
+
+; --- Landmarks, Shopping & Entertainment (28) ---
+taxidest   | td_land_oriental_theater |   293.80 |   180.40 | 104.30 | 160.0 | landmark    | 9-24 | name=Oriental Theater,area=Downtown Vinewood
+taxidest   | td_land_doppler_cinema   |   338.40 |   176.20 | 103.10 | 160.0 | landmark    | 10-24| name=Ten Cent & Doppler Cinema,area=Downtown Vinewood
+taxidest   | td_land_mazebank_arena   |  -254.60 | -2024.80 |  29.95 | 320.0 | landmark    | 9-24 | name=Maze Bank Arena,area=La Puerta
+taxidest   | td_land_rockford_plaza   |  -152.40 |  -164.80 |  44.10 | 160.0 | landmark    | 8-22 | name=Rockford Plaza Mall,area=Burton
+taxidest   | td_land_portola_shops    |  -716.40 |  -156.20 |  37.00 | 120.0 | landmark    | 9-21 | name=Portola Drive Boutiques,area=Rockford Hills
+taxidest   | td_land_mega_mall        |    46.40 | -1748.60 |  29.63 |  50.0 | landmark    | 8-22 | name=Davis Mega Mall,area=Davis
+taxidest   | td_land_rancho_towers    |   458.60 | -2056.40 |  22.10 | 140.0 | landmark    | 7-23 | name=Rancho Towers Art Park,area=Rancho
+taxidest   | td_land_epsilon_center   |  -692.40 |    48.60 |  44.30 |   0.0 | landmark    | 8-20 | name=Rockford Heritage House,area=Rockford Hills
+taxidest   | td_land_vinewood_plaza   |    52.40 |   214.80 | 109.60 | 160.0 | landmark    | 0-24 | name=Vinewood Plaza,area=West Vinewood
+taxidest   | td_land_legion_south     |   156.40 | -1002.80 |  29.35 | 160.0 | landmark    | 0-24 | name=Legion Square South,area=Legion Square
+taxidest   | td_land_la_puerta_scrap  |  -426.80 | -1682.40 |  19.03 | 160.0 | landmark    | 7-20 | name=Rogers Salvage & Scrap,area=La Puerta
+taxidest   | td_land_cypress_range    |   822.40 | -2142.60 |  29.30 |   0.0 | landmark    | 8-22 | name=Cypress Shooting Club,area=Cypress Flats
+taxidest   | td_land_mirror_shops     |  1154.60 |  -314.20 |  69.20 | 100.0 | landmark    | 7-23 | name=Mirror Park Corner,area=Mirror Park
+taxidest   | td_land_harmony_plaza    |  1188.40 |  2702.60 |  38.10 | 180.0 | landmark    | 0-24 | name=Harmony Shopping Strip,area=Harmony
+taxidest   | td_land_youtool          |  2747.80 |  3472.60 |  55.67 | 250.0 | landmark    | 6-21 | name=You Tool Superstore,area=Grand Senora Desert
+taxidest   | td_land_redwood_track    |  1118.40 |  2326.80 |  52.60 |  90.0 | landmark    | 7-20 | name=Redwood Lights Motocross,area=Grand Senora Desert
+taxidest   | td_land_beam_me_up       |  2464.20 |  3772.80 |  41.20 | 240.0 | landmark    | 0-24 | name=Senora Art Park,area=Sandy Shores
+taxidest   | td_land_rex_diner        |  2542.60 |  2593.20 |  37.95 | 270.0 | landmark    | 6-23 | name=Rex's Dinosaur Stop,area=Grand Senora Desert
+taxidest   | td_land_grapeseed_center |  1694.80 |  4858.20 |  42.05 |  95.0 | landmark    | 0-24 | name=Grapeseed Main Street,area=Grapeseed
+taxidest   | td_land_chiliad_cablecar |  -741.80 |  5594.60 |  41.65 |  90.0 | landmark    | 7-21 | name=Chiliad Aerial Tramway,area=Paleto Forest
+taxidest   | td_land_paleto_church    |  -324.60 |  6158.40 |  31.49 | 315.0 | landmark    | 7-21 | name=Paleto Bay Chapel,area=Paleto Bay
+taxidest   | td_land_rt68_church      |  -322.40 |  2814.60 |  59.40 | 145.0 | landmark    | 7-21 | name=Hill Valley Country Chapel,area=Great Chaparral
+
+; ============================================================================
+; TRUCK DESTINATIONS (26 city & county freight, fuel, timber & flatbed yards)
+; ============================================================================
+; --- Tanker / Fuel Stations (8) ---
+truckdest  | trk_fuel_sandy           |  1998.40 |  3774.60 |  32.18 | 210.0 | tanker      | 0-24 | name=Sandy Shores Gas Station,area=Sandy Shores,radius=15
+truckdest  | trk_fuel_harmony         |  1202.67 |  2670.26 |  37.78 | 135.0 | tanker      | 0-24 | name=Route 68 RON Fuel Stop,area=Harmony,radius=15
+truckdest  | trk_fuel_paleto          |   168.95 |  6603.38 |  31.85 | 180.0 | tanker      | 0-24 | name=Paleto Bay RON Rest Stop,area=Paleto Bay,radius=16
+truckdest  | trk_fuel_grapeseed       |  1688.40 |  4931.60 |  42.08 |  55.0 | tanker      | 0-24 | name=Grapeseed LTD Fuel Apron,area=Grapeseed,radius=14
+truckdest  | trk_fuel_senora_fwy      |  2581.20 |   362.40 | 108.46 |   0.0 | tanker      | 0-24 | name=Tataviam Freeway Travel Plaza,area=Tataviam Mountains,radius=16
+truckdest  | trk_fuel_chumash         | -2555.40 |  2334.20 |  33.08 |  95.0 | tanker      | 0-24 | name=Lago Zancudo Xero Station,area=Lago Zancudo,radius=15
+truckdest  | trk_fuel_elburro         |  1382.40 | -2078.60 |  52.00 | 130.0 | tanker      | 0-24 | name=El Burro Oil Storage Yard,area=El Burro Heights,radius=16
+truckdest  | trk_fuel_cypress         |   818.60 | -1028.40 |  26.40 |  90.0 | tanker      | 0-24 | name=La Mesa Fuel Depot,area=La Mesa,radius=14
+
+; --- Container & Boxed Freight Yards (9) ---
+truckdest  | trk_cont_fridgit         |   858.40 | -1640.60 |  30.50 |  95.0 | container,boxed | 0-24 | name=Fridgit Cold Storage Yard,area=La Mesa,radius=15
+truckdest  | trk_cont_pisswasser      |   943.80 | -1808.40 |  31.20 | 270.0 | container,boxed | 0-24 | name=Pisswasser Brewery Loading,area=La Mesa,radius=15
+truckdest  | trk_cont_bagco           |   754.90 | -1353.20 |  26.50 |  80.0 | boxed       | 0-24 | name=Los Santos Bag Co Dock,area=La Mesa,radius=14
+truckdest  | trk_cont_murrieta        |  1135.00 | -1308.00 |  34.70 | 180.0 | container   | 0-24 | name=Murrieta Heights Freight Yard,area=Murrieta Heights,radius=15
+truckdest  | trk_cont_cypress         |   868.40 | -2346.20 |  30.30 | 355.0 | container,boxed | 0-24 | name=Cypress Flats Logistics,area=Cypress Flats,radius=16
+truckdest  | trk_cont_youtool         |  2738.40 |  3458.20 |  55.65 | 245.0 | container,boxed | 0-24 | name=You Tool Receiving Yard,area=Grand Senora Desert,radius=16
+truckdest  | trk_cont_cluckin_paleto  |  -128.40 |  6188.60 |  31.20 |  45.0 | container,boxed | 0-24 | name=Cluckin' Bell Packing Plant,area=Paleto Bay,radius=16
+truckdest  | trk_cont_popular         |   796.20 |  -902.40 |  25.30 | 270.0 | boxed       | 0-24 | name=Popular Street Wholesale,area=La Mesa,radius=14
+
+; --- Flatbed & Timber / Logs Sites (9) ---
+truckdest  | trk_logs_sawmill         |  -568.40 |  5254.20 |  70.48 |  70.0 | logs,flatbed | 0-24 | name=Paleto Forest Sawmill Yard,area=Paleto Forest,radius=16
+truckdest  | trk_logs_paleto_yard     |  -388.20 |  6056.40 |  31.50 | 315.0 | logs,flatbed | 0-24 | name=Paleto Timber & Supply,area=Paleto Bay,radius=15
+truckdest  | trk_flat_grapeseed_farm  |  2116.40 |  4794.20 |  41.10 |  25.0 | flatbed,boxed | 0-24 | name=Grapeseed Agricultural Yard,area=Grapeseed,radius=16
+truckdest  | trk_flat_oneil_ranch     |  2418.60 |  4974.20 |  46.20 | 135.0 | flatbed     | 0-24 | name=East Grapeseed Feed & Tractor,area=Grapeseed,radius=16
+truckdest  | trk_flat_quarry          |  2952.40 |  2788.60 |  41.40 | 190.0 | flatbed     | 0-24 | name=Davis Quartz Quarry Yard,area=Davis Quartz,radius=16
+truckdest  | trk_flat_power_plant     |  2712.80 |  1392.40 |  24.52 |   0.0 | flatbed,container | 0-24 | name=Palmer-Taylor Power Station,area=Palmer-Taylor Power Station,radius=16
+truckdest  | trk_flat_redwood         |  1082.40 |  2284.60 |  48.20 |  90.0 | flatbed     | 0-24 | name=Redwood Construction Yard,area=Grand Senora Desert,radius=16
+truckdest  | trk_flat_alta_site       |  -118.40 |  -976.20 |  27.28 | 160.0 | flatbed     | 0-24 | name=Mile High Construction Gate,area=Pillbox Hill,radius=15
+truckdest  | trk_flat_harmony_yard    |   598.40 |  2788.60 |  42.15 | 185.0 | flatbed,logs | 0-24 | name=Route 68 Pipe & Lumber Yard,area=Harmony,radius=16
+
+; ============================================================================
+; JOB BASES (where each work vehicle waits. If the exact spot is taken or blocked,
+; the mod parks the vehicle at the nearest roadside or open ground instead)
+; ============================================================================
+base       | base_courier             |    62.80 |   124.60 |  79.10 | 160.0 | courier     | 0-24 | name=Parcel Depot,area=Downtown Vinewood
+base       | base_tow                 |   409.00 | -1637.00 |  29.30 | 230.0 | tow         | 0-24 | name=Impound Yard,area=Davis
+base       | base_ambulance_city      |   295.00 |  -605.00 |  43.30 |  70.0 | paramedic   | 0-24 | name=Pillbox Ambulance Bay,area=Pillbox Hill
+base       | base_ambulance_sandy     |  1842.00 |  3705.00 |  33.60 | 210.0 | paramedic   | 0-24 | name=Sandy Shores Ambulance Bay,area=Sandy Shores
+base       | base_fire_davis          |   206.00 | -1650.00 |  29.80 | 320.0 | firefighter | 0-24 | name=Davis Fire Station,area=Davis
+base       | base_fire_sandy          |  1695.00 |  3590.00 |  35.60 | 210.0 | firefighter | 0-24 | name=Sandy Shores Fire Station,area=Sandy Shores
+base       | base_bus                 |   462.00 |  -641.00 |  28.50 | 175.0 | bus         | 0-24 | name=Bus Depot,area=Textile City
+base       | base_garbage             |  -322.00 | -1546.00 |  31.00 | 270.0 | garbage     | 0-24 | name=Sanitation Depot,area=La Puerta
+base       | base_cash                |    -5.00 |  -669.00 |  32.30 | 185.0 | cash        | 0-24 | name=Armored Truck Depot,area=Pillbox Hill
+base       | base_limo                | -1285.00 |   294.00 |  64.90 | 150.0 | chauffeur   | 0-24 | name=Hotel Limo Stand,area=Richman
+base       | base_police              |   855.00 | -1280.00 |  26.50 |   0.0 | vigilante   | 0-24 | name=La Mesa Police Station,area=La Mesa
+base       | base_mechanic            |   500.00 | -1336.00 |  29.30 |   0.0 | mechanic    | 0-24 | name=Strawberry Auto Repair,area=Strawberry
+base       | base_air_sandy           |  1737.00 |  3288.00 |  41.10 | 195.0 | aircargo    | 0-24 | name=Sandy Shores Airfield,area=Grand Senora Desert
+base       | base_air_grapeseed       |  2133.00 |  4783.00 |  41.00 |  25.0 | aircargo    | 0-24 | name=Grapeseed Airfield,area=Grapeseed
+base       | base_paper_vespucci      | -1095.00 | -1255.00 |   5.40 | 120.0 | paper       | 0-24 | name=Vespucci Paper Stand,area=Vespucci Canals
+base       | base_paper_davis         |   120.00 | -1905.00 |  21.00 | 140.0 | paper       | 0-24 | name=Davis Paper Stand,area=Davis

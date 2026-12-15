@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- Pure files only: none of these may reference GTA, LemonUI or iFruitAddon2. -->
+  <ItemGroup>
+    <Compile Include="../src/Core/Log.cs" />
+    <Compile Include="../src/Core/FailureWindow.cs" />
+    <Compile Include="../src/Core/Scheduler.cs" />
+    <Compile Include="../src/Core/Rng.cs" />
+    <Compile Include="../src/Core/Config.cs" />
+    <Compile Include="../src/Core/Lang.cs" />
+    <Compile Include="../src/Core/NotifyQueue.cs" />
+    <Compile Include="../src/Core/FreeRoamRules.cs" />
+    <Compile Include="../src/Data/Save.cs" />
+    <Compile Include="../src/Data/Migrations.cs" />
+    <Compile Include="../src/Data/SaveService.cs" />
+    <Compile Include="../src/Data/StopData.cs" />
+    <Compile Include="../src/Data/StopLoader.cs" />
+    <Compile Include="../src/Data/JobTable.cs" />
+    <Compile Include="../src/Data/Uniforms.cs" />
+    <Compile Include="../src/Data/RivalSpots.cs" />
+    <Compile Include="../src/Rules/OpenMenu.cs" />
+    <Compile Include="../src/Rules/WorkSignal.cs" />
+    <Compile Include="../src/Rules/PlaceColors.cs" />
+    <Compile Include="../src/Rules/DropRules.cs" />
+    <Compile Include="../src/Rules/WorkRules.cs" />
+    <Compile Include="../src/Rules/StopFit.cs" />
+    <Compile Include="../src/Rules/PayRules.cs" />
+    <Compile Include="../src/Rules/RatingRules.cs" />
+    <Compile Include="../src/Rules/TemperatureRules.cs" />
+    <Compile Include="../src/Rules/ComfortRules.cs" />
+    <Compile Include="../src/Rules/CargoRules.cs" />
+    <Compile Include="../src/Rules/OfferRules.cs" />
+    <Compile Include="../src/Rules/Metro.cs" />
+    <Compile Include="../src/Rules/StopPicker.cs" />
+    <Compile Include="../src/Rules/RecoveryRules.cs" />
+    <Compile Include="../src/Rules/LoadBoard.cs" />
+    <Compile Include="../src/World/Markers.cs" />
+  </ItemGroup>
+</Project>
