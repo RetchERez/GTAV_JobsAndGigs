@@ -12,7 +12,7 @@ namespace JobsAndGigs.Data
         {
             { "michael", new Dictionary<DutyJob, int[]>
             {
-                { DutyJob.Delivery, Set(17, 22, hat: 6) },              // polo shirt, jeans, red cap
+                { DutyJob.Delivery, Set(17, 22) },                      // polo shirt, jeans
                 { DutyJob.Taxi, Set(24, 21) },                          // sweater over a shirt, khakis
                 { DutyJob.Trucking, Set(31, 22) },                      // checked jacket, jeans
                 { DutyJob.Courier, Set(16, 21, hat: 1) },               // navy polo shirt, khakis, blue cap
@@ -29,7 +29,7 @@ namespace JobsAndGigs.Data
             } },
             { "franklin", new Dictionary<DutyJob, int[]>
             {
-                { DutyJob.Delivery, Set(4, 20, hat: 15) },              // white T-shirt, jeans, red cap
+                { DutyJob.Delivery, Set(4, 20) },                       // white T-shirt, jeans
                 { DutyJob.Taxi, Set(28, 20) },                          // grey hoodie, jeans
                 { DutyJob.Trucking, Set(27, 8, shoes: 6) },             // vest over a checked shirt, work boots
                 { DutyJob.Courier, Set(8, 2, shoes: 10) },              // blue work shirt, dark trousers
@@ -46,7 +46,7 @@ namespace JobsAndGigs.Data
             } },
             { "trevor", new Dictionary<DutyJob, int[]>
             {
-                { DutyJob.Delivery, Set(20, 20, hat: 26) },             // red and yellow shirt, orange cap
+                { DutyJob.Delivery, Set(20, 20) },                      // red and yellow shirt
                 { DutyJob.Taxi, Set(28, 21) },                          // patterned sweater, khakis
                 { DutyJob.Trucking, Set(23, 23) },                      // vest over a checked shirt, old jeans
                 { DutyJob.Courier, Set(25, 20) },                       // blue uniform shirt, grey trousers
