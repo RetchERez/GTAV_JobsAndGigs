@@ -49,7 +49,8 @@ namespace JobsAndGigs.World
             if (_since == 0) _since = now;
             if (now - _since < (up > Height ? waitMs : Math.Max(waitMs, LevelWaitMs)) || now - _triedAt < 500) return false;
             _triedAt = now;
-            if (who != null && !IgnoreView && who.IsOnScreen && !who.IsOccluded) return false;
+            // Moved out of view when possible; still stuck in plain sight 25 s later, they are moved anyway rather than the job failing.
+            if (who != null && !IgnoreView && who.IsOnScreen && !who.IsOccluded && now - _since < (up > Height ? waitMs : Math.Max(waitMs, LevelWaitMs)) + 25000) return false;
             if (!Roadside(from, who != null, out to)) return false;
             _moved = true;
             _for = to;

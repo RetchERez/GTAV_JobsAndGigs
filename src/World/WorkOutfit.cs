@@ -12,6 +12,9 @@ namespace JobsAndGigs.World
         private const int FirstPart = 3, LastPart = 11;         // clothes only: face, beard and hair stay as they are
         private static readonly int[] Props = { 0, 1 };         // hats and glasses
         private static readonly int[] Telling = { 3, 4, 6, 11 }; // enough to recognise an outfit; hats fall off and parachutes get used
+        private const int LeaveAlone = -2; // a hat slot holding a bike helmet: never saved as their hat, never taken off
+
+        private static bool Helmet(Ped p) { return Function.Call<bool>(Hash.IS_PED_WEARING_HELMET, p); }
 
         private static int[] Read(Ped p)
         {
@@ -23,10 +26,12 @@ namespace JobsAndGigs.World
                 v[n++] = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, p, c);
                 v[n++] = Function.Call<int>(Hash.GET_PED_PALETTE_VARIATION, p, c);
             }
+            bool helmet = Helmet(p);
             for (int i = 0; i < Props.Length; i++)
             {
-                v[n++] = Function.Call<int>(Hash.GET_PED_PROP_INDEX, p, Props[i], 0);
-                v[n++] = Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, p, Props[i]);
+                bool skip = helmet && Props[i] == 0;
+                v[n++] = skip ? LeaveAlone : Function.Call<int>(Hash.GET_PED_PROP_INDEX, p, Props[i], 0);
+                v[n++] = skip ? -1 : Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, p, Props[i]);
             }
             return v;
         }
@@ -37,8 +42,10 @@ namespace JobsAndGigs.World
             for (int c = FirstPart; c <= LastPart; c++, n += 3)
                 if (Function.Call<bool>(Hash.IS_PED_COMPONENT_VARIATION_VALID, p, c, v[n], v[n + 1]))
                     Function.Call(Hash.SET_PED_COMPONENT_VARIATION, p, c, v[n], v[n + 1], v[n + 2]);
+            bool helmet = Helmet(p);
             for (int i = 0; i < Props.Length; i++, n += 2)
             {
+                if (v[n] == LeaveAlone || helmet && Props[i] == 0) continue; // riding: the helmet stays on
                 if (v[n] < 0) Function.Call(Hash.CLEAR_PED_PROP, p, Props[i], 0);
                 else Function.Call(Hash.SET_PED_PROP_INDEX, p, Props[i], v[n], v[n + 1], true, 0);
             }
@@ -68,14 +75,16 @@ namespace JobsAndGigs.World
             {
                 // Still the right one: leave it. Clothes the player changed on the way are theirs to keep.
                 if (outfit != null && Good(save.WornOutfit) && Same(outfit, save.WornOutfit)) return false;
-                if (Good(save.WornOutfit) && Good(save.OwnClothes) && Wearing(p, save.WornOutfit)) Wear(p, save.OwnClothes);
-                save.WornOutfit = save.OwnClothes = null;
+                int[] worn = Good(save.WornParts) ? save.WornParts : save.WornOutfit;
+                if (Good(worn) && Good(save.OwnClothes) && Wearing(p, worn)) Wear(p, save.OwnClothes);
+                save.WornOutfit = save.OwnClothes = save.WornParts = null;
                 return true;
             }
             if (!mayDress || !Good(outfit) || Wearing(p, outfit)) return false;
             save.OwnClothes = Read(p);
             save.WornOutfit = outfit;
             Wear(p, outfit);
+            save.WornParts = Read(p); // compared at the end of the shift, so a part the game refused can't strand their own clothes
             return true;
         }
 

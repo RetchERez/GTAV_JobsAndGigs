@@ -149,10 +149,12 @@ namespace JobsAndGigs.Jobs
             return true;
         }
 
-        /// <summary>Help text plus a held button. The horn and headlights share that button, so they are off while it shows.</summary>
         /// <summary>How near the vehicle has to stop to the current place. Set again for every place, because some sit well back from the road.</summary>
         protected float ParkReach = 24f;
 
+        private bool _needRelease;
+
+        /// <summary>Help text plus a held button. The horn and headlights share that button, so they are off while it shows.</summary>
         protected bool Hold(string text, int ms)
         {
             Help.ShowThisFrame(text);
@@ -162,9 +164,11 @@ namespace JobsAndGigs.Jobs
             int step = now - _lastHoldAt;
             _lastHoldAt = now;
             bool down = Buttons.ContextHeld;
+            if (_needRelease) { if (down && step < 250) return false; _needRelease = false; } // one long hold never does two steps
             _heldMs = down && step < 250 ? _heldMs + step : 0;
             if (_heldMs < ms) return false;
             _heldMs = 0;
+            _needRelease = true;
             Help.Clear();
             return true;
         }

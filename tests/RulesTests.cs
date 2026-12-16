@@ -19,6 +19,7 @@ static class RulesTests
         TestStopPicker();
         TestMetro();
         TestRecoveryRules();
+        TestTimerRules();
         TestLoadBoard();
         TestJobTable(repoRoot);
         TestDropRules();
@@ -153,14 +154,17 @@ static class RulesTests
         T.Section("StartPromptRules");
         var r = new StartPromptRules();
         T.True("shows on getting in", r.Update(7, false, 1000));
-        T.True("still showing at 5 s", r.Update(7, false, 6000));
-        T.True("gone after 6 s", !r.Update(7, false, 7100));
-        r.Update(0, false, 8000);
-        T.True("same vehicle stays quiet for 5 min", !r.Update(7, false, 9000));
-        r.Update(0, false, 10000);
-        T.True("another vehicle shows", r.Update(8, false, 11000));
-        r.Update(0, false, 12000);
-        T.True("same vehicle shows again after 5 min", r.Update(7, false, 1000 + StartPromptRules.RepeatMs + 1));
+        T.True("still showing a minute later", r.Update(7, false, 61000));
+        T.True("still showing at a red light", r.Update(7, false, 62000, 9f) && r.Update(7, false, 63000, 0f));
+        r.Update(7, false, 64000, 12f);
+        T.True("put away after driving off", !r.Update(7, false, 66100, 12f));
+        T.True("stays away when slowing down again", !r.Update(7, false, 70000, 0f));
+        r.Update(0, false, 71000);
+        T.True("shows again on getting back in", r.Update(7, false, 72000));
+        r.Update(0, false, 73000);
+        T.True("another vehicle shows", r.Update(8, false, 74000));
+        r.Stop();
+        T.True("gone once started", !r.Update(8, false, 75000));
         var b = new StartPromptRules();
         T.True("hidden while wanted or busy", !b.Update(3, true, 0));
         T.True("shows once that clears", b.Update(3, false, 500));
@@ -571,9 +575,9 @@ static class RulesTests
     private static void TestRecoveryRules()
     {
         T.Section("RecoveryRules");
-        T.Check("ToPickup 0km = 4 min", RecoveryRules.ToPickupTimeoutMs(0), 240000, 0);
-        T.Check("ToPickup 3km = 7 min", RecoveryRules.ToPickupTimeoutMs(3), 420000, 0);
-        T.Check("ToDropoff 3km = 10.5 min", RecoveryRules.ToDropoffTimeoutMs(3), 630000, 0);
+        T.Check("ToPickup 0km = 5 min", RecoveryRules.ToPickupTimeoutMs(0), 300000, 0);
+        T.Check("ToPickup 4km = 11 min", RecoveryRules.ToPickupTimeoutMs(4), 660000, 0);
+        T.Check("ToDropoff 4km = 16.5 min", RecoveryRules.ToDropoffTimeoutMs(4), 990000, 0);
 
         T.True("abandon 2m warns", RecoveryRules.Evaluate(RecoveryEvent.VehicleAbandoned2Min, JobState.ToDropoff).Action == RecoveryAction.Warn);
         T.True("abandon 3m fails", RecoveryRules.Evaluate(RecoveryEvent.VehicleAbandoned3Min, JobState.ToDropoff).Action == RecoveryAction.FailNoPay);
@@ -588,8 +592,68 @@ static class RulesTests
         foreach (RecoveryEvent ev in new[] { RecoveryEvent.Death, RecoveryEvent.Arrest, RecoveryEvent.CrewAttacked, RecoveryEvent.VehicleDestroyed, RecoveryEvent.VehicleAbandoned3Min })
             T.True(ev + " fails and says why", RecoveryRules.Evaluate(ev, JobState.AtPickup).Action == RecoveryAction.FailNoPay
                 && RecoveryRules.FailKey(ev).StartsWith("job.fail.") && en.ContainsKey(RecoveryRules.FailKey(ev)));
-        T.True("AtDropoff timeout finishes anyway", RecoveryRules.Evaluate(RecoveryEvent.TimeoutAtDropoff, JobState.AtDropoff).Action == RecoveryAction.CompleteAnyway);
-        T.True("ToPickup timeout cancels with small rating hit", RecoveryRules.Evaluate(RecoveryEvent.TimeoutToPickup, JobState.ToPickup).Rating == RatingImpact.SmallHit);
+        T.True("AtDropoff timeout pays only part", RecoveryRules.Evaluate(RecoveryEvent.TimeoutAtDropoff, JobState.AtDropoff).Action == RecoveryAction.InterruptPartialPay);
+        T.True("ToPickup timeout cancels with no rating hit", RecoveryRules.Evaluate(RecoveryEvent.TimeoutToPickup, JobState.ToPickup).Rating == RatingImpact.None);
+
+        // Rockstar's out-of-vehicle rule: no countdown, fails only far from the vehicle, and only after two minutes away.
+        T.True("vehicle left behind fails", RecoveryRules.Evaluate(RecoveryEvent.VehicleLeftBehind, JobState.ToDropoff).Action == RecoveryAction.FailNoPay
+            && en.ContainsKey(RecoveryRules.FailKey(RecoveryEvent.VehicleLeftBehind)));
+        T.True("249 m isn't left behind", !RecoveryRules.LeftBehind(249f, 600000));
+        T.True("251 m after 2 min is left behind", RecoveryRules.LeftBehind(251f, 120000));
+        T.True("251 m inside 2 min isn't left behind", !RecoveryRules.LeftBehind(251f, 119999));
+        T.True("far away inside 2 min isn't left behind", !RecoveryRules.LeftBehind(5000f, 60000));
+        T.True("only between stops", RecoveryRules.DrivingState(JobState.ToPickup) && RecoveryRules.DrivingState(JobState.ToDropoff)
+            && !RecoveryRules.DrivingState(JobState.AtPickup) && !RecoveryRules.DrivingState(JobState.AtDropoff));
+        T.True("stops are walking time for most jobs", !RecoveryRules.TravelState(DutyJob.Delivery, JobState.AtDropoff)
+            && !RecoveryRules.TravelState(DutyJob.Taxi, JobState.AtPickup) && RecoveryRules.TravelState(DutyJob.Taxi, JobState.ToDropoff));
+        T.True("paper and air cargo stops are all legs", RecoveryRules.TravelState(DutyJob.PaperRoute, JobState.AtDropoff)
+            && RecoveryRules.TravelState(DutyJob.PaperRoute, JobState.ToDropoff) && RecoveryRules.TravelState(DutyJob.AirCargo, JobState.AtPickup)
+            && RecoveryRules.TravelState(DutyJob.AirCargo, JobState.AtDropoff) && !RecoveryRules.TravelState(DutyJob.PaperRoute, JobState.Offered));
+
+        // Wanted during a call.
+        T.True("vigilante ignores wanted", !RecoveryRules.WantedHolds(DutyJob.Vigilante, JobState.ToDropoff));
+        T.True("cash transit ignores wanted", !RecoveryRules.WantedHolds(DutyJob.CashTransit, JobState.ToPickup));
+        T.True("delivery holds when wanted", RecoveryRules.WantedHolds(DutyJob.Delivery, JobState.ToDropoff));
+        T.True("taxi pickup cancels when wanted", RecoveryRules.WantedCancels(DutyJob.Taxi, JobState.ToPickup));
+        T.True("chauffeur pickup cancels when wanted", RecoveryRules.WantedCancels(DutyJob.Chauffeur, JobState.ToPickup));
+        T.True("taxi with a passenger holds", !RecoveryRules.WantedCancels(DutyJob.Taxi, JobState.ToDropoff));
+        RecoveryOutcome wl = RecoveryRules.Evaluate(RecoveryEvent.WantedTooLong, JobState.ToDropoff);
+        T.True("wanted 3 min interrupts, no rating hit", wl.Action == RecoveryAction.InterruptPartialPay && wl.Rating == RatingImpact.None);
+        RecoveryOutcome wp = RecoveryRules.Evaluate(RecoveryEvent.WantedBeforePickup, JobState.ToPickup);
+        T.True("wanted before pickup cancels, no rating hit", wp.Action == RecoveryAction.CancelNoPay && wp.Rating == RatingImpact.None);
+        T.Check("wanted ends after 180 s", RecoveryRules.WantedEndMs, 180000, 0);
+        foreach (RecoveryEvent ev in new[] { RecoveryEvent.WantedTooLong, RecoveryEvent.WantedBeforePickup, RecoveryEvent.TimeoutToPickup })
+            foreach (bool paid in new[] { false, true })
+                T.True(ev + (paid ? " paid" : "") + " says why", RecoveryRules.EndKey(ev, paid) != null && en.ContainsKey(RecoveryRules.EndKey(ev, paid)));
+    }
+
+    private static void TestTimerRules()
+    {
+        T.Section("TimerRules");
+        T.True("white at 60 s", !TimerRules.IsRed(60000));
+        T.True("red under 60 s", TimerRules.IsRed(59999));
+        T.Check("no beep at 12 s", TimerRules.BeepSlot(12000), -1, 0);
+        T.Check("no beep at 0", TimerRules.BeepSlot(0), -1, 0);
+        T.Check("beep slot 11 s", TimerRules.BeepSlot(11000), 11, 0);
+        T.Check("beep slot 10.5 s", TimerRules.BeepSlot(10500), 11, 0);
+        T.Check("beep slot 5.5 s", TimerRules.BeepSlot(5500), 6, 0);
+        T.Check("beep slot 5 s", TimerRules.BeepSlot(5000), 110, 0);
+        T.Check("beep slot 4.6 s", TimerRules.BeepSlot(4600), 110, 0);
+        T.Check("beep slot 4.5 s", TimerRules.BeepSlot(4500), 109, 0);
+        T.Check("beep slot 0.3 s", TimerRules.BeepSlot(300), 101, 0);
+        int beeps = 0, last = -1;
+        for (int ms = 15000; ms >= -100; ms -= 16)
+        {
+            int slot = TimerRules.BeepSlot(ms);
+            if (slot != last && slot != -1) beeps++;
+            last = slot;
+        }
+        T.Check("beeps from 11 s down: 6 slow + 10 fast", beeps, 16, 0);
+        T.Equal("format 0", TimerRules.Format(0), "0:00");
+        T.Equal("format 65", TimerRules.Format(65), "1:05");
+        T.Equal("format 3725", TimerRules.Format(3725), "1:02:05");
+        T.Check("seconds round up", TimerRules.ShownSeconds(1), 1, 0);
+        T.Check("seconds at 0", TimerRules.ShownSeconds(0), 0, 0);
     }
 
     private static void TestLoadBoard()

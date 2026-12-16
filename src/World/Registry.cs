@@ -33,12 +33,22 @@ namespace JobsAndGigs.World
         // Fires started for the firefighter job. Always removed with everything else.
         private readonly List<int> _fires = new List<int>();
 
-        public bool StartFire(GTA.Math.Vector3 pos)
+        public bool StartFire(GTA.Math.Vector3 pos) { return StartFireId(pos) != -1; }
+
+        /// <summary>Starts one tracked fire; returns its handle, or -1.</summary>
+        public int StartFireId(GTA.Math.Vector3 pos)
         {
             int f = GTA.Native.Function.Call<int>(GTA.Native.Hash.START_SCRIPT_FIRE, pos.X, pos.Y, pos.Z, 1, false);
-            if (f == -1) return false;
-            _fires.Add(f);
-            return true;
+            if (f != -1) _fires.Add(f);
+            return f;
+        }
+
+        /// <summary>Removes one tracked fire.</summary>
+        public void RemoveFire(int f)
+        {
+            if (f == -1 || !_fires.Remove(f)) return;
+            try { GTA.Native.Function.Call(GTA.Native.Hash.REMOVE_SCRIPT_FIRE, f); }
+            catch (Exception ex) { Log.Error("RemoveFire", ex); }
         }
 
         public void RemoveFires()
@@ -176,7 +186,33 @@ namespace JobsAndGigs.World
             if (vehicle == null) return;
             _vehicles.Remove(vehicle);
             _trailers.Remove(vehicle);
-            if (vehicle.Exists()) { vehicle.IsPersistent = false; vehicle.MarkAsNoLongerNeeded(); }
+            LetGo(vehicle);
+        }
+
+        private static readonly Random PlateRng = new Random();
+        private readonly List<int> _released = new List<int>(); // handles of vehicles we let go, newest last
+
+        /// <summary>The vehicle was ours and has been released (its plate is an ordinary one now).</summary>
+        public bool WasReleased(Vehicle vehicle)
+        {
+            return vehicle != null && _released.Contains(vehicle.Handle);
+        }
+
+        /// <summary>Released vehicles are the world's (or the player's) from now on: an ordinary plate, so the cleanup on the
+        /// next load (SweepOrphans) doesn't take one back that the player kept, for example in a garage.</summary>
+        private void LetGo(Vehicle vehicle)
+        {
+            if (!vehicle.Exists()) return;
+            vehicle.IsPersistent = false;
+            vehicle.MarkAsNoLongerNeeded();
+            if (!Markers.IsModPlate(vehicle.Mods.LicensePlate)) return;
+            const string letters = "ABCDEFGHJKLMNPRSTUVWXYZ";
+            var p = new char[8];
+            for (int i = 0; i < 8; i++)
+                p[i] = i >= 2 && i <= 4 ? letters[PlateRng.Next(letters.Length)] : (char)('0' + PlateRng.Next(10)); // the game's own 12ABC345 style
+            vehicle.Mods.LicensePlate = new string(p);
+            _released.Add(vehicle.Handle);
+            if (_released.Count > 32) _released.RemoveAt(0);
         }
 
         public void Despawn(Vehicle vehicle)
@@ -199,8 +235,9 @@ namespace JobsAndGigs.World
             _props.Remove(prop);
         }
 
-        /// <summary>Deletes all tracked entities. Guarded per entity so one bad handle can't block cleanup.</summary>
-        public int DeleteAll()
+        /// <summary>Deletes all tracked entities. Guarded per entity so one bad handle can't block cleanup.
+        /// keep / keepTrailer (the vehicle the player sits in and its trailer) are released instead, so nobody is dropped onto the road.</summary>
+        public int DeleteAll(Vehicle keep = null, Vehicle keepTrailer = null)
         {
             int n = 0;
             RemoveFires();
@@ -211,12 +248,26 @@ namespace JobsAndGigs.World
             }
             for (int i = 0; i < _vehicles.Count; i++)
             {
-                try { if (_vehicles[i] != null && _vehicles[i].Exists()) { _vehicles[i].Delete(); n++; } }
+                try
+                {
+                    Vehicle v = _vehicles[i];
+                    if (v == null || !v.Exists()) continue;
+                    if (Spared(v, keep, keepTrailer)) { LetGo(v); continue; }
+                    v.Delete();
+                    n++;
+                }
                 catch (Exception ex) { Log.Error("DeleteAll vehicle", ex); }
             }
             for (int i = 0; i < _trailers.Count; i++)
             {
-                try { if (_trailers[i] != null && _trailers[i].Exists()) { _trailers[i].Delete(); n++; } }
+                try
+                {
+                    Vehicle t = _trailers[i];
+                    if (t == null || !t.Exists()) continue;
+                    if (Spared(t, keep, keepTrailer)) { LetGo(t); continue; }
+                    t.Delete();
+                    n++;
+                }
                 catch (Exception ex) { Log.Error("DeleteAll trailer", ex); }
             }
             for (int i = 0; i < _props.Count; i++)
@@ -229,6 +280,11 @@ namespace JobsAndGigs.World
             _trailers.Clear();
             _props.Clear();
             return n;
+        }
+
+        private static bool Spared(Vehicle v, Vehicle keep, Vehicle keepTrailer)
+        {
+            return keep != null && v == keep || keepTrailer != null && v == keepTrailer;
         }
 
         /// <summary>On load/reload: deletes leftover JG_ peds and JG-plated vehicles/trailers.

@@ -27,8 +27,17 @@ namespace JobsAndGigs.Core
 
         public static string FilePath { get { return _filePath; } }
 
+#if DEVTOOLS
+        /// <summary>Dev only: the 1.1 Test reads every log line as it is written.</summary>
+        public static Action<string> Listener;
+#endif
+
         public static void Write(string line)
         {
+#if DEVTOOLS
+            var listen = Listener;
+            if (listen != null) { try { listen(line); } catch { } }
+#endif
             string path = _filePath;
             if (path == null) return;
             try

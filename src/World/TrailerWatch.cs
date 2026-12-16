@@ -19,8 +19,9 @@ namespace JobsAndGigs.World
 
         private double _condition = 100.0;
         private float _lastHealth = -1f;
+        private const float RolloverUpright = 0.5f; // about 60 degrees over; steep roads and kerbs stay well above this
         private int _jackknifeMs;
-        private int _lastJackknifeHitAt = -10000;
+        private bool _jackknifed, _rolled;
         private float _peakAngleLogged;
         private bool _leaking;
         private int _detachedMs;
@@ -108,33 +109,40 @@ namespace JobsAndGigs.World
                 Log.Write("Trucking: tanker took gunfire damage, fuel leak started");
             }
 
-            // Rollover check (upright < 0.95).
+            // Rollover: a real one only, while it's being pulled. Charged once, and again only after it has been put back upright.
             float upright = Function.Call<float>(Hash.GET_ENTITY_UPRIGHT_VALUE, trailer);
-            if (upright < 0.95f && now - _lastJackknifeHitAt >= 5000)
+            bool towing = (hitched || JustDetached) && trailer.Speed > 1.0f;
+            if (_rolled) { if (upright > 0.9f) _rolled = false; }
+            else if (towing && upright < RolloverUpright)
             {
-                _lastJackknifeHitAt = now;
+                _rolled = true;
                 _condition = CargoRules.ApplyJackknifeOrRollover(_condition);
                 JustJackknifed = true;
                 Log.Write("Trucking: trailer rollover (upright=" + upright.ToString("0.00", CultureInfo.InvariantCulture) + ")");
             }
 
-            // Jackknife angle check (M6 dev logging records peaks > 55 deg so the threshold can be tuned in game).
-            if (hitched && truck != null && truck.Exists() && truck.Speed >= CargoRules.MinJackknifeSpeedMps)
+            // Jackknife: charged once per swing-out, and again only after the trailer has straightened up.
+            if (hitched && truck != null && truck.Exists())
             {
                 float angle = CargoRules.HeadingDiffDeg(truck.Heading, trailer.Heading);
-                if (_devLogAngles && angle > 55f && angle > _peakAngleLogged + 5f)
+                if (_devLogAngles && truck.Speed >= CargoRules.MinJackknifeSpeedMps && angle > 55f && angle > _peakAngleLogged + 5f)
                 {
                     _peakAngleLogged = angle;
                     Log.Write(string.Format(CultureInfo.InvariantCulture,
                         "M6 Jackknife log: angle={0:0.0} deg at {1:0.1} m/s", angle, truck.Speed));
                 }
-                if (angle >= CargoRules.DefaultJackknifeAngleDeg)
+                if (_jackknifed)
+                {
+                    if (angle < CargoRules.JackknifeClearDeg) _jackknifed = false;
+                    _jackknifeMs = 0;
+                }
+                else if (angle >= CargoRules.DefaultJackknifeAngleDeg && truck.Speed >= CargoRules.MinJackknifeSpeedMps)
                 {
                     _jackknifeMs += dtMs;
-                    if (_jackknifeMs >= 500 && now - _lastJackknifeHitAt >= 5000)
+                    if (_jackknifeMs >= 500)
                     {
                         _jackknifeMs = 0;
-                        _lastJackknifeHitAt = now;
+                        _jackknifed = true;
                         _condition = CargoRules.ApplyJackknifeOrRollover(_condition);
                         JustJackknifed = true;
                         Log.Write("Trucking: jackknife hit at " + angle.ToString("0.0", CultureInfo.InvariantCulture) + " deg");

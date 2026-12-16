@@ -34,6 +34,22 @@ namespace JobsAndGigs.Jobs
         bool OnTheClock { get; }
     }
 
+    /// <summary>For jobs whose state time limit is only a safety net (no stuck jobs), not a deadline the player races:
+    /// JobRunner shows no "hurry up" warning for those states.</summary>
+    public interface ISafetyTimeout
+    {
+        /// <summary>True when the time limit of this state is a safety net only.</summary>
+        bool IsSafetyNet(JobState state);
+    }
+
+    /// <summary>For jobs with a real countdown the player should see. JobRunner asks every tick while the job is active and
+    /// shows it as the TIME row of the job bars (red under 60 s, Rockstar's beeps); false hides the row.</summary>
+    public interface ICountdown
+    {
+        /// <summary>True with the time left and the row's label (a cached string, not built per tick) while a countdown runs.</summary>
+        bool CountdownMs(out int msLeft, out string label);
+    }
+
     public interface IJob
     {
         DutyJob Kind { get; }

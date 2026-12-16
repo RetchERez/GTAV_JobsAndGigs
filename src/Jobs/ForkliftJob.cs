@@ -70,7 +70,7 @@ namespace JobsAndGigs.Jobs
             if (state == JobState.ToPickup) return PlaceTruck(ctx);
             if (_truck == null || !_truck.Exists() || _truck.IsDead) return JobState.Interrupted;
             SeatDriver(ctx);
-            _seconds += dt;
+            if (!ctx.HeldByWanted) _seconds += dt; // the police hold the job: the shift clock waits
 
             double damage;
             bool brake;
@@ -290,7 +290,7 @@ namespace JobsAndGigs.Jobs
                 if (Game.GameTime < _nextTry) return JobState.ToPickup;
                 _nextTry = Game.GameTime + 250;
                 _bedKnown = MeasureBed();
-                if (_bedKnown) return JobState.ToDropoff;
+                if (_bedKnown) { _tries = 0; return JobState.ToDropoff; } // the pallet search counts its own tries
                 if (++_tries < 20) return JobState.ToPickup;
                 Log.Write("Forklift: couldn't measure the truck's bed");
                 return CalledOff();

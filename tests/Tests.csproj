@@ -38,6 +38,7 @@
     <Compile Include="../src/Rules/Metro.cs" />
     <Compile Include="../src/Rules/StopPicker.cs" />
     <Compile Include="../src/Rules/RecoveryRules.cs" />
+    <Compile Include="../src/Rules/TimerRules.cs" />
     <Compile Include="../src/Rules/LoadBoard.cs" />
     <Compile Include="../src/World/Markers.cs" />
   </ItemGroup>

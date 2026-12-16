@@ -39,6 +39,17 @@ namespace JobsAndGigs.UI
             Function.Call<int>(Hash.END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT, pic, pic, false, 1, sender ?? "", subject ?? "");
         }
 
+        /// <summary>A plain one-line feed note with no picture or sender, like the game's own short notices.</summary>
+        public static void PostLine(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            Function.Call(Hash.BEGIN_TEXT_COMMAND_THEFEED_POST, "CELL_EMAIL_BCON");
+            List<string> pieces = NotifyQueue.Pieces(message, 99, 10);
+            for (int i = 0; i < pieces.Count; i++)
+                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, pieces[i]);
+            Function.Call<int>(Hash.END_TEXT_COMMAND_THEFEED_POST_TICKER, false, false);
+        }
+
         public void Update()
         {
             if (Hold) return;

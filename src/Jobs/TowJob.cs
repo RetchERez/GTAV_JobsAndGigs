@@ -1,5 +1,6 @@
 // Jobs & Gigs: Tow Truck. Breakdowns go to a garage, badly parked cars go to the impound yard (JOBS_4_TO_6.md).
-// Hooking is the game's own. If the hook won't catch after a minute, a held button attaches the car.
+// Hooking is the game's own. If the hook won't catch after 20 seconds, a held button attaches the car.
+// Rockstar's way: the car to hook is blue, the yard yellow with a corona; lateness lowers the pay, never ends the call.
 using System;
 using GTA;
 using GTA.Math;
@@ -12,9 +13,11 @@ using JobsAndGigs.World;
 
 namespace JobsAndGigs.Jobs
 {
-    public sealed class TowJob : WorkJob
+    public sealed class TowJob : WorkJob, ISafetyTimeout
     {
-        private const int RehookMs = 180000, HelpAfterMs = 20000;
+        private const int RehookMs = 180000, HelpAfterMs = 20000, FlippedMs = 4000, HookAllowance = 120;
+        private const float YardReach = 28f, YardCorona = 8f, CoronaRange = 300f;
+        private const float SpawnFar = 200f, SpawnSeen = 110f; // the car is put there out of sight, or at the latest this close
         private static readonly string[] Cars = { "emperor", "primo", "asea", "ingot", "stanier", "premier" };
 
         private readonly Stop _scene, _garage;
@@ -23,9 +26,12 @@ namespace JobsAndGigs.Jobs
         private Vehicle _car;
         private Ped _owner;
         private bool _asked, _ownerAsked, _ownerTold, _hooked, _hauling, _resolved, _carLost;
-        private int _rideAt, _sceneAt, _looseAt, _pollAt;
+        private int _rideAt, _sceneAt, _looseAt, _pollAt, _flippedAt, _late;
         private Vector3 _spot, _yard;
         private float _startDist;
+        private double _elapsed, _expected; // seconds on the call so far, and what a fair drive would take
+        // Built once, so nothing is formatted every frame.
+        private readonly string _objGo, _objHook, _objTow, _objRehook, _helpHook, _helpLower;
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -53,41 +59,102 @@ namespace JobsAndGigs.Jobs
             ctx.Picker.Remember(scene.Id);
             Estimate = Payout(ctx, 0, false, PayRules.RouteMiles(0, scene.Distance2D(dest.X, dest.Y))).Total;
             OfferSummary = Lang.C(impound ? "tow.offer.impound" : "tow.offer.breakdown", "area", Area(scene), "est", Money(Estimate)) + " (" + Lang.Miles(PayRules.RouteMiles(0, scene.Distance2D(dest.X, dest.Y))) + ")";
+            _objGo = Lang.C(impound ? "tow.obj.goImpound" : "tow.obj.goBreakdown");
+            _objHook = Lang.C("tow.obj.hook");
+            _objTow = Lang.C(impound ? "tow.obj.toImpound" : "tow.obj.toGarage");
+            _objRehook = Lang.C("tow.obj.rehook");
+            _helpHook = Lang.C("tow.help.hook");
+            _helpLower = Lang.C("tow.help.lower");
+            _expected = HookAllowance + LegSeconds(PayRules.RouteMiles(0, scene.Distance2D(dest.X, dest.Y)));
         }
+
+        /// <summary>A fair time for a tow truck to drive that far: slower than a car, never under a minute.</summary>
+        private static double LegSeconds(double miles) { return Math.Max(60.0, miles * 100.0); }
+
+        /// <summary>Only a safety net for a call that was left alone: a slow drive costs pay, not the job.</summary>
+        private static int SafetyMs(double legSeconds) { return Math.Max(900000, (int)(legSeconds * 3000.0)); }
 
         public override int OnEnterState(JobState state, JobContext ctx)
         {
             if (state == JobState.ToPickup)
             {
                 Target = _spot;
-                ctx.Blips.SetStop(_spot, Lang.T("tow.blip.car"), BlipColor.Yellow);
+                ctx.Blips.SetStop(_spot, Lang.T("tow.blip.car"), BlipColor.Blue); // something to hook: blue, like Rockstar's own tow car
+                double toCar = LegSeconds(ctx.Blips.RouteMiles);
+                if (_elapsed <= 0) _expected += toCar;
+                return SafetyMs(toCar);
             }
             else if (state == JobState.AtPickup)
             {
                 _sceneAt = Game.GameTime;
-                Help.Show(Lang.C("tow.prompt.hook"), 8000, true);
+                Help.ShowOnce("tow.prompt.hook", Lang.C("tow.prompt.hook"));
                 return 300000;
             }
             else if (state == JobState.ToDropoff)
             {
+                double haul = LegSeconds(PayRules.RouteMiles(0, SpotResolver.HorizontalDistance(_car != null && _car.Exists() ? _car.Position : Veh.Position, _yard)));
                 if (_hauling) // back from the yard's edge or re-hooking: keep the distance already counted
                 {
-                    MoveLeg(ctx, _hooked ? _yard : _car.Position, _hooked ? Places.Name(_garage) : Lang.T("tow.blip.car"));
-                    return 0;
+                    if (_hooked) MoveLeg(ctx, _yard, Places.Name(_garage));
+                    else ToCarBlip(ctx);
+                    return SafetyMs(haul);
                 }
                 _hauling = true;
                 StartLeg(ctx, _yard, Places.Name(_garage));
                 _startDist = Veh.Position.DistanceTo(_yard);
                 ctx.Bars.ConfigureProgressAndMoney(Lang.T("bar.tow"), Lang.T("bar.pay"));
-                Subtitles.Show(Lang.C("tow.hooked", "dest", Places.Label(_garage)), 4500);
+                return SafetyMs(haul);
             }
             else if (state == JobState.AtDropoff) return 120000;
             return 0;
         }
 
+        /// <summary>Each end says why. A call left alone for very long pays for the distance covered.</summary>
+        /// <summary>The drives to the car and to the yard only time out as a safety net (SafetyMs): no "Hurry up".</summary>
+        public bool IsSafetyNet(JobState s) { return s == JobState.ToPickup || s == JobState.ToDropoff; }
+
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
-            return state == JobState.AtPickup ? JobState.Interrupted : JobState.Idle;
+            switch (state)
+            {
+                case JobState.ToPickup: Feed("job.fail.tooSlow"); return JobState.Interrupted;
+                case JobState.AtPickup: Feed("tow.cantHook"); return JobState.Interrupted;
+                case JobState.ToDropoff: Feed(_hooked ? "tow.tooLong" : "tow.lostCar"); return JobState.Interrupted;
+                case JobState.AtDropoff: Feed("tow.notLowered"); return JobState.Interrupted;
+                default: return JobState.Idle;
+            }
+        }
+
+        /// <summary>The bottom-of-screen line for what to do now. Shown once per text by Objective.</summary>
+        private void Objectives(JobState state)
+        {
+            if (state == JobState.ToPickup) Objective.Show(_objGo);
+            else if (state == JobState.AtPickup) Objective.Show(_objHook);
+            else Objective.Show(_hooked ? _objTow : _objRehook);
+        }
+
+        /// <summary>Lateness lowers the pay in steps, with one help line for each step.</summary>
+        private void Lateness(double dt)
+        {
+            _elapsed += dt;
+            int level = CargoRules.LateLevel(_elapsed, _expected);
+            if (level <= _late) return;
+            _late = level;
+            Help.Show(Lang.C(level == 1 ? "late.pay" : level == 2 ? "late.payMore" : "late.payMost"), 6000, true);
+        }
+
+        /// <summary>Like Rockstar's tow service: a car on its side or roof is set back on its wheels after a few seconds.</summary>
+        private void Righten(int now)
+        {
+            if (_car == null || !_car.Exists() || Attached()) { _flippedAt = 0; return; }
+            bool flipped = Function.Call<float>(Hash.GET_ENTITY_UPRIGHT_VALUE, _car) < 0.5f || Function.Call<bool>(Hash.IS_VEHICLE_STUCK_ON_ROOF, _car);
+            if (!flipped) { _flippedAt = 0; return; }
+            if (_flippedAt == 0) { _flippedAt = now; return; }
+            if (now - _flippedAt < FlippedMs) return;
+            _flippedAt = 0;
+            _car.Rotation = new Vector3(0f, 0f, _car.Heading);
+            _car.PlaceOnGround();
+            Log.Write("Tow: the car was on its side or roof, so it was set back on its wheels");
         }
 
         public override string FailKey { get { return _carLost ? "tow.destroyed" : base.FailKey; } }
@@ -107,6 +174,9 @@ namespace JobsAndGigs.Jobs
                 _carLost = true;
                 return JobState.Failed;
             }
+            Objectives(state);
+            if (!ctx.HeldByWanted) Lateness(dt); // the police hold the job: no lateness while they do
+            Righten(Game.GameTime);
             if (state == JobState.ToPickup) return ToCar(player, ctx);
             if (state == JobState.AtPickup) return Hook(player, ctx);
             return Haul(player, ctx, state);
@@ -115,7 +185,7 @@ namespace JobsAndGigs.Jobs
         private JobState ToCar(Ped player, JobContext ctx)
         {
             float d = SpotResolver.HorizontalDistance(player.Position, _spot);
-            if (!_asked && SpotResolver.Near(_spot, d, 130f))
+            if (!_asked && SpotResolver.Near(_spot, d, SpawnFar))
             {
                 _asked = true;
                 _carReq.Begin(Cars[ctx.Rng.Next(Cars.Length)]);
@@ -124,12 +194,15 @@ namespace JobsAndGigs.Jobs
             {
                 LoadStatus st = _carReq.Poll();
                 if (st == LoadStatus.Loading) return JobState.ToPickup;
+                // Put there out of the player's sight, or once they are close anyway. Drove off again: it waits until they come back.
+                if (st == LoadStatus.Ready && (d > SpawnFar + 60f
+                    || d > SpawnSeen && Function.Call<bool>(Hash.IS_SPHERE_VISIBLE, _spot.X, _spot.Y, _spot.Z + 1f, 4f))) return JobState.ToPickup;
                 Vector3 pos;
                 float heading;
                 if (st != LoadStatus.Ready || !ctx.Registry.CanSpawnVehicle || !Roads.TowSpot(_spot, out pos, out heading)) { Feed("work.calledOff"); return JobState.Interrupted; }
                 _car = GTA.World.CreateVehicle(_carReq.Model, pos, heading);
                 _carReq.ReleaseModel();
-                if (_car == null || !_car.Exists()) { _car = null; return JobState.Interrupted; }
+                if (_car == null || !_car.Exists()) { _car = null; Feed("work.calledOff"); return JobState.Interrupted; }
                 _car.PlaceOnGround();
                 ctx.Registry.TrackVehicle(_car, Markers.MakePlate(10 + ctx.Rng.Next(80), Markers.RoleWork));
                 Function.Call(Hash.SET_VEHICLE_ENGINE_ON, _car, false, true, true);
@@ -142,7 +215,7 @@ namespace JobsAndGigs.Jobs
                 }
                 _spot = _car.Position;
                 Target = _spot;
-                ctx.Blips.MoveStop(_spot, Lang.T("tow.blip.car"), BlipColor.Yellow);
+                ctx.Blips.MoveStop(_spot, Lang.T("tow.blip.car"), BlipColor.Blue);
                 if (!_impound || ctx.Rng.Next(4) == 0) _ownerAsked = _pedReq.Begin("a_m_m_business_01");
             }
             SpawnOwner(player, ctx);
@@ -176,7 +249,7 @@ namespace JobsAndGigs.Jobs
             }
 
             if (!Attached() && Game.GameTime - _sceneAt > HelpAfterMs && player.IsInVehicle(Veh) && Veh.Speed < 1f
-                && RearOf(Veh).DistanceTo(_car.Position) < 6.5f && Hold(Lang.C("tow.prompt.assist"), 1000))
+                && RearOf(Veh).DistanceTo(_car.Position) < 6.5f && Hold(_helpHook, 1000))
                 Attach();
 
             if (!Attached()) return JobState.AtPickup;
@@ -202,7 +275,7 @@ namespace JobsAndGigs.Jobs
             bool brake;
             if (PollVehicle(_car, out damage, out brake))
             {
-                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.12));
+                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.12)); // damage lowers the pay; only a wrecked car ends the call
                 Estimate = Scaled(ctx, ctx.Blips.RouteMiles);
             }
             ctx.Bars.UpdateProgressAndMoney((float)Condition, Estimate);
@@ -213,7 +286,7 @@ namespace JobsAndGigs.Jobs
                 _rideAt = 0;
                 if (!Gone(_owner) && !_owner.IsInVehicle(Veh)) WalkAway(ref _owner, ctx); // they make their own way
             }
-            bool here = SpotResolver.HorizontalDistance(_car.Position, _yard) <= 28f;
+            bool here = SpotResolver.HorizontalDistance(_car.Position, _yard) <= YardReach;
             if (now - _pollAt >= 250)
             {
                 _pollAt = now;
@@ -224,7 +297,7 @@ namespace JobsAndGigs.Jobs
                     _hooked = false;
                     _looseAt = now;
                     Help.Show(Lang.C("tow.slipped"), 6000, true);
-                    MoveLeg(ctx, _car.Position, Lang.T("tow.blip.car"));
+                    ToCarBlip(ctx);
                 }
                 else if (on && !_hooked)
                 {
@@ -234,9 +307,9 @@ namespace JobsAndGigs.Jobs
             }
             if (!_hooked)
             {
-                if (now - _looseAt > RehookMs) return JobState.Interrupted;
+                if (now - _looseAt > RehookMs) { Feed("tow.lostCar"); return JobState.Interrupted; }
                 if (now - _looseAt > HelpAfterMs && player.IsInVehicle(Veh) && Veh.Speed < 1f
-                    && RearOf(Veh).DistanceTo(_car.Position) < 6.5f && Hold(Lang.C("tow.prompt.assist"), 1000))
+                    && RearOf(Veh).DistanceTo(_car.Position) < 6.5f && Hold(_helpHook, 1000))
                     Attach();
                 return JobState.ToDropoff;
             }
@@ -247,13 +320,21 @@ namespace JobsAndGigs.Jobs
                 _yard = SpotResolver.ResolveGroundSpot(_yard);
                 MoveLeg(ctx, _yard, Places.Name(_garage));
             }
+            if (SpotResolver.HorizontalDistance(Veh.Position, _yard) < CoronaRange) Corona.Draw(_yard, CoronaKind.Destination, YardCorona, CoronaRange); // where to drop it, as Rockstar marks a drop-off
             if (!here) return JobState.ToDropoff;
-            if (Veh.Speed < 1f && player.IsInVehicle(Veh) && Hold(Lang.C("tow.prompt.lower"), 600))
+            if (Veh.Speed < 1f && player.IsInVehicle(Veh) && Hold(_helpLower, 600))
             {
                 Function.Call(Hash.DETACH_VEHICLE_FROM_TOW_TRUCK, Veh, _car);
                 return Finish(ctx);
             }
             return JobState.AtDropoff;
+        }
+
+        /// <summary>The car came loose: the marker goes back on it, blue, because it is something to hook up.</summary>
+        private void ToCarBlip(JobContext ctx)
+        {
+            Target = _car.Position;
+            ctx.Blips.MoveStop(_car.Position, Lang.T("tow.blip.car"), BlipColor.Blue);
         }
 
         private JobState Finish(JobContext ctx)
@@ -265,7 +346,7 @@ namespace JobsAndGigs.Jobs
 
         private int Scaled(JobContext ctx, double extraMiles)
         {
-            return (int)(Payout(ctx, 0, false, extraMiles).Total * Math.Max(0.25, Condition / 100.0));
+            return (int)(Payout(ctx, 0, false, extraMiles).Total * Math.Max(0.25, Condition / 100.0) * CargoRules.LatePay(_late));
         }
 
         public override JobResult BuildCompletionResult(JobContext ctx)

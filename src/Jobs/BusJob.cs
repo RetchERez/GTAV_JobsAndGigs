@@ -13,7 +13,8 @@ namespace JobsAndGigs.Jobs
 {
     public sealed class BusJob : WorkJob
     {
-        private const int BoardMs = 12000;
+        private const int BoardMs = 8000, MostBoardMs = 40000, StopMs = 1500; // boarding: 8 s plus the walk; StopMs: standing at the stop before the doors open
+        private const float StopReach = 14f, SpawnRange = 150f;
         private const float Hurry = 2.0f; // they jog to the bus, so nobody keeps the driver waiting
         private static readonly string[] Models = { "a_m_y_hipster_01", "a_f_y_hipster_01", "a_m_m_business_01", "a_m_m_soucent_01", "a_f_y_soucent_01", "a_m_m_farmer_01" };
 
@@ -23,9 +24,12 @@ namespace JobsAndGigs.Jobs
         private readonly List<Ped> _riding = new List<Ped>();
         private readonly List<int> _getOff = new List<int>(); // stop index for each rider
         private readonly List<Ped> _leaving = new List<Ped>();
-        private int _index, _legFor = -1, _stepAt, _toSpawn;
-        private bool _resolved, _boardingStarted;
+        private int _index, _legFor = -1, _stepAt, _toSpawn, _boardMs = BoardMs, _stillAt;
+        private bool _resolved, _boardingStarted, _braking;
         private Vector3 _spot;
+        private Vector3 _ring;                 // the yellow corona on the road at the stop, zero until the stop is placed
+        private const float StopRing = 3.0f;
+        private readonly JobGuide _guide = new JobGuide();
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -62,6 +66,7 @@ namespace JobsAndGigs.Jobs
                 {
                     _legFor = _index;
                     _resolved = false;
+                    _ring = Vector3.Zero;
                     _spot = Pos(s);
                     StartLeg(ctx, _spot, Places.Name(s));
                 }
@@ -69,6 +74,7 @@ namespace JobsAndGigs.Jobs
             else if (state == JobState.AtDropoff)
             {
                 EndLeg(ctx);
+                _stillAt = 0;
                 _stepAt = Game.GameTime;
                 _boardingStarted = false;
                 LetRidersOff();
@@ -128,7 +134,11 @@ namespace JobsAndGigs.Jobs
             double damage;
             bool brake;
             if (PollVehicle(Veh, out damage, out brake))
-                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.2) - (brake && damage < 12 ? 4 : 0));
+            {
+                bool hard = brake && damage < 12;
+                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.2) - (hard && !_braking ? 4 : 0)); // one hard stop costs once, however long it lasts
+                _braking = hard;
+            }
             ctx.Bars.UpdateProgressAndCount((float)Condition, Done, _route.Count);
             if (Condition <= 0)
             {
@@ -141,11 +151,13 @@ namespace JobsAndGigs.Jobs
         private JobState Drive(JobContext ctx)
         {
             float d = SpotResolver.HorizontalDistance(Veh.Position, _spot);
-            if (!_resolved && SpotResolver.Near(_spot, d))
+            // Resolved well before the bus is in sight, so the people waiting are already there when it comes round the corner.
+            if (!_resolved && SpotResolver.Near(_spot, d, SpawnRange))
             {
                 _resolved = true;
                 _spot = Roads.WaitingSpot(_spot);
-                ParkReach = Roads.Reach(_spot, 24f, 45f);
+                ParkReach = Roads.Reach(_spot, StopReach, 30f); // a stop set back from the road still gets a reach the bus can make
+                _ring = JobGuide.KerbMark(_spot, ParkReach);
                 MoveLeg(ctx, _spot, Places.Name(_route[_index]));
                 if (!Last)
                 {
@@ -168,7 +180,24 @@ namespace JobsAndGigs.Jobs
                 _toSpawn = 0;
                 _pedReq.ReleaseModel();
             }
-            return _resolved && d <= ParkReach && Veh.Speed < 0.5f && Game.Player.Character.IsInVehicle(Veh) ? JobState.AtDropoff : JobState.ToDropoff;
+            bool quiet = JobGuide.RunnerTalking(Veh);
+            _guide.Show("bus.obj.drive", quiet);
+            JobGuide.Ring(_ring, CoronaKind.Destination, StopRing, quiet);
+            // Pulled in at the stop, by the front door, and standing: not a red light short of it. The corona always counts.
+            Vector3 door = Door();
+            bool atStop = _resolved && (SpotResolver.HorizontalDistance(door, _spot) <= ParkReach
+                    || _ring != Vector3.Zero && SpotResolver.WithinTrigger(door, _ring, StopRing + 2f, 4f))
+                && Veh.Speed < 0.5f && Game.Player.Character.IsInVehicle(Veh);
+            if (!atStop) { _stillAt = 0; return JobState.ToDropoff; }
+            if (_stillAt == 0) _stillAt = Game.GameTime;
+            return Game.GameTime - _stillAt >= StopMs ? JobState.AtDropoff : JobState.ToDropoff;
+        }
+
+        /// <summary>The front door: the front of the bus on the kerb side.</summary>
+        private Vector3 Door()
+        {
+            Vector3 max = Veh.Model.Dimensions.Item2;
+            return Veh.GetOffsetPosition(new Vector3(max.X, max.Y * 0.6f, 0f));
         }
 
         private JobState AtStop(JobContext ctx)
@@ -188,6 +217,10 @@ namespace JobsAndGigs.Jobs
             {
                 _boardingStarted = true;
                 int taken = -99;
+                float far = 0f;
+                for (int i = 0; i < _waiting.Count; i++)
+                    if (!Gone(_waiting[i])) far = System.Math.Max(far, _waiting[i].Position.DistanceTo(Door()));
+                _boardMs = System.Math.Min(MostBoardMs, BoardMs + (int)(far / 1.2f * 1000f)); // as long as a walk to the door takes
                 for (int i = 0; i < _waiting.Count; i++)
                 {
                     VehicleSeat? seat = FreeSeat(Veh, 1, taken);
@@ -215,9 +248,9 @@ namespace JobsAndGigs.Jobs
             }
             // Nobody is left with one foot in the door: whoever is climbing in gets a few seconds more.
             bool climbing = false;
-            for (int i = 0; i < _waiting.Count && ms >= BoardMs; i++) climbing |= _waiting[i].IsGettingIntoVehicle && _waiting[i].Position.DistanceTo(Veh.Position) < 9f;
-            if (_waiting.Count > 0 && ms >= BoardMs && !climbing) Log.Write("Bus: " + _waiting.Count + " didn't get on in time");
-            if ((_waiting.Count > 0 || stillLeaving) && (ms < BoardMs || climbing && ms < BoardMs + 4000)) { Help.ShowThisFrame(Lang.C("bus.wait")); return JobState.AtDropoff; }
+            for (int i = 0; i < _waiting.Count && ms >= _boardMs; i++) climbing |= _waiting[i].IsGettingIntoVehicle && _waiting[i].Position.DistanceTo(Veh.Position) < 9f;
+            if (_waiting.Count > 0 && ms >= _boardMs && !climbing) Log.Write("Bus: " + _waiting.Count + " didn't get on in time");
+            if ((_waiting.Count > 0 || stillLeaving) && (ms < _boardMs || climbing && ms < _boardMs + 4000)) { Help.ShowThisFrame(Lang.C("bus.wait")); return JobState.AtDropoff; }
             Done++;
             return NextStop(ctx);
         }

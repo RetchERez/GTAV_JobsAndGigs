@@ -32,14 +32,19 @@ namespace JobsAndGigs.Jobs
         private readonly ModelRequest _carReq = new ModelRequest(), _pedReq = new ModelRequest();
         private readonly List<Ped> _robbers = new List<Ped>();
         private Vehicle _robberCar;
-        private Blip _robberBlip;
+        private readonly Blip[] _robberBlips = new Blip[3];
         private Robbery _robbery;
         private bool _beatThem;
         private int _robberyAt, _farMs, _checkAt;
         private double _legSeconds;
 
-        private bool _stolen, _sawWanted;
+        private bool _stolen, _sawWanted, _holdClock, _bankTimedOut;
+        private const int DontInfluenceWantedLevel = 42; // ped config flag: the police don't mind what happens to them, as with Vigilante suspects
         private int _stolenAt;
+        // Built once per run, so nothing is formatted every frame.
+        private readonly string _objRobbers, _objBank, _objCollect, _objLose;
+        private string _stealPrompt;
+        private int _stealFor = -1;
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -53,10 +58,17 @@ namespace JobsAndGigs.Jobs
         }
 
         private CashJob(Vehicle veh, JobContext ctx, List<Stop> r, int pays)
-            : base(DutyJob.CashTransit, veh, ctx, r, pays, CaseModel, false, 0.10) { }
+            : base(DutyJob.CashTransit, veh, ctx, r, pays, CaseModel, false, 0.10)
+        {
+            _objRobbers = Lang.C("cash.obj.robbers");
+            _objBank = Lang.C("cash.obj.bank");
+            _objCollect = Lang.C("cash.obj.collect");
+            _objLose = Lang.C("cash.obj.lose");
+        }
 
         protected override Kinds KindOf(int i) { return i < Pays ? Kinds.DoorToVan : Kinds.VanToDoor; }
-        public override bool RequiresVehicle { get { return !_stolen; } }
+        /// <summary>Not while robbers are on the truck: the player may fight beside it or chase them in another car.</summary>
+        public override bool RequiresVehicle { get { return !_stolen && _robbery != Robbery.Active; } }
         public override bool OnTheClock { get { return !_stolen; } }
         public override string FailKey { get { return Condition <= 0 ? "cash.lost" : base.FailKey; } }
         public override int FailureStars { get { return _stolen ? 1 : 0; } }
@@ -75,14 +87,32 @@ namespace JobsAndGigs.Jobs
 
         public override int OnEnterState(JobState state, JobContext ctx)
         {
-            return _stolen ? 1200000 : base.OnEnterState(state, ctx);
+            if (_stolen) return 1200000;
+            if (_holdClock)
+            {
+                // The same stop again after a robbery held the clock: a fresh timer, without starting the stop over.
+                _holdClock = false;
+                return state == JobState.AtDropoff ? 180000 : 0;
+            }
+            return base.OnEnterState(state, ctx);
         }
 
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
             if (_stolen) return Game.Player.WantedLevel > 0 ? JobState.AtDropoff : JobState.Done; // no money until the police are lost
-            // Undelivered cash pays nothing, so a bank that can't be reached ends the run.
-            if (Index >= Pays && (state == JobState.ToDropoff || state == JobState.AtDropoff)) return JobState.Interrupted;
+            // Robbers on the truck stop the clock: nobody can finish a stop in a gunfight.
+            if (_robbery == Robbery.Active && (state == JobState.ToDropoff || state == JobState.AtDropoff))
+            {
+                _holdClock = true;
+                return state;
+            }
+            // A bank that can't be reached ends the run, paying for the cases collected.
+            if (Index >= Pays && (state == JobState.ToDropoff || state == JobState.AtDropoff))
+            {
+                _bankTimedOut = true;
+                Feed("cash.bankLate");
+                return JobState.Interrupted;
+            }
             return base.OnTimeout(state, ctx);
         }
 
@@ -92,9 +122,23 @@ namespace JobsAndGigs.Jobs
             TickRobbery(ctx, dt, state);
             if (Condition <= 0)
             {
-                return JobState.Failed;
+                return JobState.Failed; // FailKey gives the reason: the cash was lost
             }
-            return base.OnTickState(state, ctx, dt);
+            JobState next = base.OnTickState(state, ctx, dt);
+            Guide(next);
+            return next;
+        }
+
+        /// <summary>The objective for where the run is, and the drop-off corona at the bank, drawn every tick like Rockstar's drop-offs.</summary>
+        private void Guide(JobState state)
+        {
+            if (state != JobState.ToDropoff && state != JobState.AtDropoff) return;
+            if (_robbery == Robbery.Active) { Objective.Show(_objRobbers); return; }
+            bool bank = Index >= Pays;
+            Objective.Show(bank ? _objBank : _objCollect);
+            if (!bank || !Target.HasValue) return;
+            if (state == JobState.ToDropoff) Corona.Draw(Target.Value, CoronaKind.Destination, 3f);
+            else if (Hands.Active && !Game.Player.Character.IsInVehicle()) Corona.Draw(Target.Value, CoronaKind.Destination, 1.2f); // the case goes in at the door
         }
 
         protected override JobState Drive(Ped ped, JobContext ctx, double dt)
@@ -102,12 +146,23 @@ namespace JobsAndGigs.Jobs
             if (ctx.Config.CashTheft && Done > 0 && !ped.IsInVehicle()
                 && SpotResolver.WithinTrigger(ped.Position, RearOf(Veh), 2.2f, 3f)
                 && Target.HasValue && SpotResolver.HorizontalDistance(ped.Position, Target.Value) > 40f
-                && Hold(Lang.C("cash.prompt.steal", "cash", Money(WorkRules.StolenCash(Done)), "stars", WorkRules.StarsForTheft(Done)), 1500))
+                && Hold(StealPrompt(), 1500))
             {
                 Steal(ctx);
                 return JobState.AtDropoff;
             }
             return base.Drive(ped, ctx, dt);
+        }
+
+        /// <summary>The steal prompt, formatted again only when the number of cases changes.</summary>
+        private string StealPrompt()
+        {
+            if (_stealFor != Done || _stealPrompt == null)
+            {
+                _stealFor = Done;
+                _stealPrompt = Lang.C("cash.prompt.steal", "cash", Money(WorkRules.StolenCash(Done)), "stars", WorkRules.StarsForTheft(Done));
+            }
+            return _stealPrompt;
         }
 
         private void Steal(JobContext ctx)
@@ -135,7 +190,7 @@ namespace JobsAndGigs.Jobs
         {
             Hands.Update(Game.Player.Character, ctx.Registry);
             int ms = Game.GameTime - _stolenAt;
-            if (Game.Player.WantedLevel > 0) { _sawWanted = true; return JobState.AtDropoff; }
+            if (Game.Player.WantedLevel > 0) { _sawWanted = true; Objective.Show(_objLose); return JobState.AtDropoff; }
             return (_sawWanted && ms > 3000) || ms > 15000 ? JobState.Done : JobState.AtDropoff;
         }
 
@@ -165,12 +220,14 @@ namespace JobsAndGigs.Jobs
                 Vector3 me = Game.Player.Character.Position;
                 for (int i = 0; i < _robbers.Count; i++)
                 {
-                    if (Gone(_robbers[i])) continue;
+                    if (Gone(_robbers[i]) || _robbers[i].IsDead) { Unmark(i); continue; }
                     alive++;
                     nearest = Math.Min(nearest, _robbers[i].Position.DistanceTo(me));
                 }
                 _farMs = nearest > 300f ? _farMs + Math.Min(step, 1000) : 0;
-                if (alive > 0 && _farMs < 10000 && now - _robberyAt < RobberyMaxMs) return;
+                // Robbers still fighting close by keep at it a while longer, so they don't turn and leave mid-fight.
+                int ran = now - _robberyAt;
+                if (alive > 0 && _farMs < 10000 && (ran < RobberyMaxMs || nearest < 100f && ran < RobberyMaxMs * 2)) return;
                 _beatThem = alive == 0;
                 Feed(_beatThem ? "cash.robbery.beaten" : "cash.robbery.escaped");
                 EndRobbery(ctx);
@@ -199,6 +256,7 @@ namespace JobsAndGigs.Jobs
                 if (p == null || !p.Exists()) continue;
                 ctx.Registry.Track(p, ctx.Registry.HostileGroup);
                 p.SetIntoVehicle(_robberCar, (VehicleSeat)(i - 1));
+                Function.Call(Hash.SET_PED_CONFIG_FLAG, p, DontInfluenceWantedLevel, true); // defending the truck brings no police
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, p, Game.GenerateHash("WEAPON_PISTOL"), 90, false, true);
                 p.Accuracy = 15;
                 for (int attr = 1; attr <= 3; attr++) Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p, attr, true);
@@ -209,11 +267,15 @@ namespace JobsAndGigs.Jobs
             _pedReq.Cancel();
             if (_robbers.Count == 0) return false;
             _robberyAt = _checkAt = Game.GameTime;
-            _robberBlip = _robberCar.AddBlip();
-            if (_robberBlip != null && _robberBlip.Exists())
+            // Each robber is a small red enemy blip, in the car or out of it.
+            for (int i = 0; i < _robbers.Count && i < _robberBlips.Length; i++)
             {
-                _robberBlip.Color = BlipColor.Red;
-                _robberBlip.Name = Lang.T("cash.blip.robbers");
+                Blip b = _robbers[i].AddBlip();
+                if (b == null || !b.Exists()) continue;
+                b.Color = BlipColor.Red;
+                b.Scale = 0.7f;
+                b.Name = Lang.T("cash.blip.robbers");
+                _robberBlips[i] = b;
             }
             Help.Show(Lang.C("cash.robbery.start"), 6000, true);
             Log.Write("Cash Transit: robbery started with " + _robbers.Count + " robbers");
@@ -231,8 +293,7 @@ namespace JobsAndGigs.Jobs
             _robbery = Robbery.Over;
             _carReq.Cancel();
             _pedReq.Cancel();
-            if (_robberBlip != null && _robberBlip.Exists()) _robberBlip.Delete();
-            _robberBlip = null;
+            for (int i = 0; i < _robberBlips.Length; i++) Unmark(i);
             for (int i = 0; i < _robbers.Count; i++)
             {
                 Ped p = _robbers[i];
@@ -244,6 +305,13 @@ namespace JobsAndGigs.Jobs
             _robbers.Clear();
             if (_robberCar != null) ctx.Registry.Release(_robberCar);
             _robberCar = null;
+        }
+
+        private void Unmark(int i)
+        {
+            if (i >= _robberBlips.Length) return;
+            if (_robberBlips[i] != null && _robberBlips[i].Exists()) _robberBlips[i].Delete();
+            _robberBlips[i] = null;
         }
 
         public override JobResult BuildCompletionResult(JobContext ctx)
@@ -263,7 +331,13 @@ namespace JobsAndGigs.Jobs
             };
         }
 
-        public override int ComputePartialPay(JobContext ctx) { return 0; }
+        /// <summary>Nothing for an abandoned run; the collected cases when the bank couldn't be reached in time.</summary>
+        public override int ComputePartialPay(JobContext ctx)
+        {
+            if (!_bankTimedOut || _stolen || Done <= 0) return 0;
+            double q = Condition / 100.0;
+            return Math.Min(PayRules.MaxSingleRunPay, (int)(Payout(ctx, 0, false).Total * (0.3 + 0.7 * q) * Done / Pays));
+        }
 
         public override void Cleanup(JobContext ctx)
         {

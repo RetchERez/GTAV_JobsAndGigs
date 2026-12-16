@@ -29,6 +29,9 @@ namespace JobsAndGigs.Jobs
         private const int StealMs = 14000;       // how long they try for one car
         private const int TiredMs = 25000;       // a runner who is still being followed gives up after this
         private const int DontInfluenceWantedLevel = 42; // ped config flag: the police don't mind what happens to them
+        private const float NoticeNear = 150f, NoticeSight = 350f; // they only run once the police car is this close, or in sight
+        private const float CloseOnce = 250f, EscapeFar = 600f;    // the escape clock only runs after the player was this close once
+        private const int EscapeMs = 30000, MaxRestarts = 3;
 
         private enum Ending { GivesUp, Runs, Fights }
 
@@ -84,7 +87,11 @@ namespace JobsAndGigs.Jobs
         private bool _chaseOver, _escaped, _won, _hostile, _stolen;
         private Vehicle _target;       // the car somebody is about to steal
         private int _thefts, _stealAt, _stealUntil;
-        private int _outAt, _chaseAt, _stillMs, _farMs, _checkAt, _arrests;
+        private int _outAt, _chaseAt, _stillMs, _farMs, _checkAt, _arrests, _restarts;
+        private bool _fleeing, _closeOnce, _wrecked;
+        private bool _chasing;         // the chase is on (ToDropoff or later): any car will do to follow
+        private float _suspectFar = float.MaxValue; // the nearest open suspect, measured every tick
+        private readonly string _objStop, _objStop1; // built once, so nothing is formatted every frame
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -116,6 +123,8 @@ namespace JobsAndGigs.Jobs
             _tier = WorkRules.VigilanteTier(_level);
             Estimate = Scaled(ctx, WorkRules.VigilantePay(Pay.Base, _level));
             OfferSummary = Lang.C(_kind == WorkRules.Chase.OnFoot ? "vigilante.offer.foot" : _kind == WorkRules.Chase.Bikers ? "vigilante.offer.biker" : "vigilante.offer", "area", GTA.World.GetZoneLocalizedName(at), "est", Money(Estimate));
+            _objStop = Lang.C("vigilante.obj.stop");
+            _objStop1 = Lang.C("vigilante.obj.stop1");
         }
 
         private static int Scaled(JobContext ctx, int pay) { return (int)(pay * PayRules.ClampScale(ctx.Config.PayScale)); }
@@ -136,8 +145,11 @@ namespace JobsAndGigs.Jobs
                 ctx.Blips.Clear();
                 if (!Running)
                     ctx.Bars.ConfigureProgressAndMoney(Lang.T(_kind == WorkRules.Chase.Bikers && !_stolen ? "bar.vigilante.biker" : "bar.vigilante"), Lang.T("bar.pay"), plain: true);
-                Help.Show(_stolen ? Lang.C("vigilante.stole") : _next ? Lang.C(_kind == WorkRules.Chase.OnFoot ? "vigilante.next.foot" : _kind == WorkRules.Chase.Bikers ? "vigilante.next.biker" : "vigilante.next", "area", GTA.World.GetZoneLocalizedName(_at), "est", Money(Estimate)) : Lang.C("vigilante.start"), 7000, true);
+                // What to do is the objective line; the help box only carries news (a stolen car, the next suspect's pay).
+                if (_stolen) Help.Show(Lang.C("vigilante.stole"), 7000, true);
+                else if (_next) Help.Show(Lang.C(_kind == WorkRules.Chase.OnFoot ? "vigilante.next.foot" : _kind == WorkRules.Chase.Bikers ? "vigilante.next.biker" : "vigilante.next", "area", GTA.World.GetZoneLocalizedName(_at), "est", Money(Estimate)), 7000, true);
                 _chaseAt = Game.GameTime;
+                _chasing = true;
                 return ChaseMaxMs + 60000; // the car breaks down at 6 minutes, so this never decides it
             }
             return OnFootMs;
@@ -145,11 +157,59 @@ namespace JobsAndGigs.Jobs
 
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
+            // Still fighting, or standing there with their hands up: that isn't an escape, so the clock starts again.
+            if (state == JobState.AtDropoff && _restarts < MaxRestarts && SuspectWithin(100f))
+            {
+                _restarts++;
+                for (int i = 0; i < _suspects.Count; i++) if (_suspects[i].Open) _suspects[i].Told = false; // hands up again, or back to it
+                Log.Write("Vigilante: suspects still at the scene, so the arrest goes on");
+                return JobState.AtDropoff;
+            }
             return state == JobState.AtDropoff || state == JobState.ToDropoff ? Escaped() : JobState.Interrupted;
+        }
+
+        private int OpenCount()
+        {
+            int n = 0;
+            for (int i = 0; i < _suspects.Count; i++) if (_suspects[i].Open) n++;
+            return n;
+        }
+
+        private bool SuspectWithin(float range)
+        {
+            Vector3 me = Game.Player.Character.Position;
+            for (int i = 0; i < _suspects.Count; i++)
+                if (_suspects[i].Open && _suspects[i].Ped.Position.DistanceTo(me) <= range) return true;
+            return false;
+        }
+
+        /// <summary>The police car is wrecked: the chase is off, with no mark against the player.</summary>
+        private bool Wrecked { get { return _wrecked || Veh == null || JobRunner.IsDestroyed(Veh); } }
+
+        /// <summary>The suspect has seen the police: the driver floors it and a passenger starts shooting; anyone on foot runs.</summary>
+        private void Notice(Ped player)
+        {
+            _fleeing = true;
+            for (int i = 0; i < _suspects.Count; i++)
+            {
+                Suspect s = _suspects[i];
+                if (!s.Open) continue;
+                if (Running) Flee(s.Ped, player);
+                else if (i == 0 && _car != null && _car.Exists() && s.Ped.IsInVehicle(_car)) FleeByCar(s.Ped);
+                else if (i > 0 && s.Ending == Ending.Fights) Arm(s.Ped);
+            }
+            Log.Write("Vigilante: the suspect spotted the police");
         }
 
         /// <summary>The suspect is on foot, so there is no car to stop.</summary>
         private bool Running { get { return _kind == WorkRules.Chase.OnFoot && !_stolen; } }
+
+        /// <summary>The suspects couldn't be put on the road: the call ends with a reason, and no mark against the player.</summary>
+        private JobState CalledOff()
+        {
+            Feed("work.calledOff");
+            return JobState.Interrupted;
+        }
 
         private JobState Escaped()
         {
@@ -161,18 +221,32 @@ namespace JobsAndGigs.Jobs
         public override JobState OnTickState(JobState state, JobContext ctx, double dt)
         {
             Ped player = Game.Player.Character;
-            if (VehLost && state != JobState.AtDropoff && !_stolen) return JobState.Interrupted;
+            // A police car wrecked after the player already swapped to another car doesn't end the chase.
+            bool otherCar = _chasing && player.IsInVehicle() && (VehLost || !player.IsInVehicle(Veh));
+            if (state != JobState.AtDropoff && !_stolen && !_wrecked && !otherCar && Wrecked)
+            {
+                _wrecked = true; // RequiresVehicle goes false, so this ends as an interruption and not a failure
+                Feed("vigilante.wrecked");
+                return JobState.Interrupted;
+            }
             if (state == JobState.ToPickup) return Spawn(ctx);
+            Objective.Show(OpenCount() > 1 ? _objStop : _objStop1);
 
             float d = float.MaxValue;
             bool gone = false;
+            Ped nearest = null;
             for (int i = 0; i < _suspects.Count; i++)
             {
                 Suspect s = _suspects[i];
-                if (s.Open) d = Math.Min(d, player.Position.DistanceTo(s.Ped.Position));
+                if (s.Open)
+                {
+                    float far = player.Position.DistanceTo(s.Ped.Position);
+                    if (far < d) { d = far; nearest = s.Ped; }
+                }
                 else if (!s.Arrested && !s.Ped.Exists()) gone = true;
                 else Unmark(s);
             }
+            _suspectFar = d;
             if (d == float.MaxValue) return gone ? Escaped() : JobState.Done;
 
             int now = Game.GameTime;
@@ -180,8 +254,11 @@ namespace JobsAndGigs.Jobs
             if (step >= 250)
             {
                 _checkAt = now;
-                _farMs = d > 500f ? _farMs + step : 0;
-                if (_farMs > 20000) return Escaped();
+                if (!_fleeing && nearest != null && (d < NoticeNear || d < NoticeSight && Function.Call<bool>(Hash.HAS_ENTITY_CLEAR_LOS_TO_ENTITY, player, nearest, 17)))
+                    Notice(player);
+                if (d <= CloseOnce) _closeOnce = true;
+                _farMs = _closeOnce && d > EscapeFar ? _farMs + step : 0;
+                if (_farMs > EscapeMs) return Escaped();
                 float hp = _car != null && _car.Exists() ? Math.Max(0f, (_car.BodyHealth - 350f) / 6.5f) : 0f;
                 if (!Running) ctx.Bars.UpdateProgressAndMoney(hp, Estimate);
                 if (state == JobState.ToDropoff && Stopped(d, hp, step, now))
@@ -214,7 +291,7 @@ namespace JobsAndGigs.Jobs
         /// <summary>Someone running looks for a car in the traffic around them, pulls the driver out and drives off. True once they are away in it.</summary>
         private bool Steals(Suspect s, Ped player, JobContext ctx, int now)
         {
-            if (_thefts <= 0 || s.Ending != Ending.Runs || s.Tired) return false;
+            if (_thefts <= 0 || !_fleeing || s.Ending != Ending.Runs || s.Tired) return false;
             if (_target != null)
             {
                 if (_target.Exists() && s.Ped.IsInVehicle(_target) && _target.Driver == s.Ped)
@@ -266,6 +343,7 @@ namespace JobsAndGigs.Jobs
             _target = null;
             _car.IsPersistent = true; // traffic cars vanish on their own otherwise
             _stolen = true;
+            _fleeing = true;
             _chaseOver = false;
             _stillMs = 0;
             s.Told = false;
@@ -301,14 +379,14 @@ namespace JobsAndGigs.Jobs
             if (car == LoadStatus.Loading || ped == LoadStatus.Loading) return JobState.ToPickup;
             Vector3 pos;
             float heading;
-            if (car != LoadStatus.Ready || ped != LoadStatus.Ready || !foot && !ctx.Registry.CanSpawnVehicle || !Roads.Lane(_at, out pos, out heading)) return JobState.Interrupted;
+            if (car != LoadStatus.Ready || ped != LoadStatus.Ready || !foot && !ctx.Registry.CanSpawnVehicle || !Roads.Lane(_at, out pos, out heading)) return CalledOff();
             int people = _tier.People;
             if (foot) pos = SpotResolver.ResolveFootSpot(_at);
             else
             {
                 _car = GTA.World.CreateVehicle(_carReq.Model, pos, heading);
                 _carReq.ReleaseModel();
-                if (_car == null || !_car.Exists()) { _car = null; return JobState.Interrupted; }
+                if (_car == null || !_car.Exists()) { _car = null; return CalledOff(); }
                 ctx.Registry.TrackVehicle(_car, Markers.MakePlate(40 + ctx.Rng.Next(50), Markers.RoleWork));
                 Function.Call(Hash.SET_VEHICLE_ENGINE_ON, _car, true, true, false);
                 people = Math.Min(people, 1 + Function.Call<int>(Hash.GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS, _car));
@@ -329,14 +407,14 @@ namespace JobsAndGigs.Jobs
                 if (foot)
                 {
                     if (s.Ending == Ending.GivesUp) s.Ending = Ending.Runs; // somebody already running makes you work for it
-                    Flee(p, Game.Player.Character);
+                    Function.Call(Hash.TASK_WANDER_STANDARD, p, 10f, 10); // walks along until they see the police
                     Mark(s);
                 }
-                else if (i > 0) { s.Ending = Ending.Fights; Arm(p); } // the passenger shoots from the car
+                else if (i > 0) s.Ending = Ending.Fights; // the passenger shoots from the car once they're spotted
                 _suspects.Add(s);
             }
             _pedReq.ReleaseModel();
-            if (_suspects.Count == 0) return JobState.Interrupted;
+            if (_suspects.Count == 0) return CalledOff();
             Log.Write("Vigilante: " + _kind + ", level " + (_level + 1) + ", " + _suspects.Count + " suspects");
             // Two in three of those on foot go for a car sooner or later, and one in three of the others once theirs is gone.
             _thefts = DevKind >= 0 ? (DevSteal ? 1 : 0) : ctx.Rng.Next(3) < (foot ? 2 : 1) ? 1 + ctx.Rng.Next(2) : 0;
@@ -345,7 +423,8 @@ namespace JobsAndGigs.Jobs
             if (DevSteal && DevKind >= 0) _suspects[0].Ending = Ending.Runs;
 #endif
             if (foot) return JobState.ToDropoff;
-            FleeByCar(_suspects[0].Ped);
+            // Driving along like anyone else until they see the police car.
+            Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, _suspects[0].Ped, _car, 12f, 786603);
             _carBlip = _car.AddBlip();
             if (_carBlip != null && _carBlip.Exists())
             {
@@ -402,7 +481,7 @@ namespace JobsAndGigs.Jobs
                 if (car && s.Ped.IsInVehicle()) Function.Call(Hash.TASK_LEAVE_VEHICLE, s.Ped, _car, 256);
                 Mark(s);
             }
-            Help.Show(Lang.C("vigilante.prompt.arrest", "bonus", Money(Scaled(ctx, WorkRules.ArrestBonus))), 7000, true);
+            Help.ShowOnce("vigilante.prompt.arrest", Lang.C("vigilante.prompt.arrest", "bonus", Money(Scaled(ctx, WorkRules.ArrestBonus))));
         }
 
         private static void Mark(Suspect s)
@@ -411,7 +490,7 @@ namespace JobsAndGigs.Jobs
             s.Blip = s.Ped.AddBlip();
             if (s.Blip == null || !s.Blip.Exists()) return;
             s.Blip.Color = BlipColor.Red;
-            s.Blip.Scale = 0.85f;
+            s.Blip.Scale = 0.7f; // a person: the small enemy blip
             s.Blip.Name = Lang.T("vigilante.blip");
         }
 
@@ -467,7 +546,16 @@ namespace JobsAndGigs.Jobs
         }
 
         // Once they're out of their car, yours no longer matters. After a theft any car will do to follow them.
-        public override bool RequiresVehicle { get { return !_chaseOver && !_stolen; } }
+        // Chasing a runner on foot isn't leaving the car, and a wrecked one ends the chase without a failure.
+        // Once the chase is on, the player may swap to any car, or follow on foot while the suspect is in reach: neither fails it.
+        public override bool RequiresVehicle
+        {
+            get
+            {
+                if (_chasing && (Game.Player.Character.IsInVehicle() || _suspectFar <= EscapeFar)) return false;
+                return !_chaseOver && !_stolen && !Running && !Wrecked;
+            }
+        }
 
         /// <summary>Half pay when one of two was already stopped and the other got away.</summary>
         public override int ComputePartialPay(JobContext ctx)
@@ -476,7 +564,7 @@ namespace JobsAndGigs.Jobs
             return 0;
         }
 
-        public override string StatusLine { get { return _escaped ? "" : _chaseOver ? Lang.C("vigilante.prompt.arrest", "bonus", Money(WorkRules.ArrestBonus)) : Lang.C("vigilante.start"); } }
+        public override string StatusLine { get { return _escaped ? "" : _chaseOver ? Lang.C("vigilante.prompt.arrest", "bonus", Money(WorkRules.ArrestBonus)) : Lang.C("vigilante.start"); } } // plain text: the status line has no colour codes
 
         public override void Cleanup(JobContext ctx)
         {

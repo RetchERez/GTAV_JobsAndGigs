@@ -14,11 +14,13 @@ namespace JobsAndGigs.Jobs
 {
     public sealed class ChauffeurJob : WorkJob
     {
-        private const int MinBoardMs = 30000;
+        private const int MinBoardMs = 30000, MostPauseMs = 120000, StopMs = 1500, FadeMs = 800;
+        private const float StopReach = 10f, SpawnRange = 150f;
         private const double TooRough = 15;
+        private static bool _toldRepair; // the "get it repaired" line is said once, until the limo is fit again
         private static readonly string[] Models = { "a_m_y_business_02", "a_f_m_bevhills_01", "a_m_m_business_01", "a_f_y_vinewood_01", "a_m_y_vinewood_01" };
 
-        private enum Step { Leave, WalkIn, Inside, Board }
+        private enum Step { Leave, WalkIn, FadeOut, Inside, Board }
 
         public override int Progress { get { return _index * 10 + (int)_step; } }
 
@@ -29,12 +31,19 @@ namespace JobsAndGigs.Jobs
         private bool _spawnAsked, _resolved, _retried, _wantsOut, _driving;
         private readonly Stranded _stranded = new Stranded();
         private int _index = 1, _legFor = -1, _stepAt, _waitMs, _farMs, _boardMs = MinBoardMs;
+        private int _stillAt, _gapAt, _boardTickAt, _pausedMs, _fadeInAt;
+        private float _bestGap;
+        private bool _braking;
         private float _legLength;
         private Step _step;
         private bool _leftThem;
 
         public override string FailKey { get { return _leftThem ? "chauffeur.gaveUp" : _vip != null && _vip.IsDead ? "job.fail.passenger" : base.FailKey; } }
         private Vector3 _spot, _door; // where the car stops, and the entrance they walk to
+        private Vector3 _ring;        // the corona on the road where the car stops: blue at the pickup, yellow after; zero until placed
+        private const float StopRing = 3.0f;
+        private readonly JobGuide _guide = new JobGuide();
+        private int _guideFrom;       // no objective before this, so it doesn't cover the client's line
         private VehicleSeat _seat;
 
 #if DEVTOOLS
@@ -44,6 +53,13 @@ namespace JobsAndGigs.Jobs
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
+            // A VIP is never sent to a car that looks rough: the player hears it once, before driving anywhere.
+            if (!Presentable(veh))
+            {
+                if (!_toldRepair) { _toldRepair = true; Help.Show(Lang.C("chauffeur.needRepair"), 8000, true); }
+                return null;
+            }
+            _toldRepair = false;
             Vector3 p = veh.Position;
 #if DEVTOOLS
             string visit = DevVisit;
@@ -59,6 +75,12 @@ namespace JobsAndGigs.Jobs
             if (r.Count < count && visit != null) { DevVisit = null; return Create(veh, ctx); }
 #endif
             return r.Count < count ? null : new ChauffeurJob(veh, ctx, r);
+        }
+
+        /// <summary>Fit to collect a VIP: not burning, dented or with a failing engine. Public so the dispatcher can tell this apart from "no work nearby".</summary>
+        public static bool Presentable(Vehicle v)
+        {
+            return v != null && v.Exists() && !v.IsDead && !v.IsOnFire && v.BodyHealth >= 850f && v.EngineHealth >= 400f;
         }
 
         private ChauffeurJob(Vehicle veh, JobContext ctx, List<Stop> r) : base(DutyJob.Chauffeur, veh, ctx)
@@ -78,12 +100,13 @@ namespace JobsAndGigs.Jobs
             if (state == JobState.ToPickup)
             {
                 Target = _spot;
-                ctx.Blips.SetStop(_spot, Places.Name(_route[0]), BlipColor.Yellow);
+                ctx.Blips.SetStop(_spot, Places.Name(_route[0]), BlipColor.Blue); // a person to collect: blue
             }
             else if (state == JobState.AtPickup)
             {
+                _stillAt = 0;
                 StartBoarding();
-                return _boardMs * 2 + 10000;
+                return _boardMs * 2 + 10000 + MostPauseMs;
             }
             else if (state == JobState.ToDropoff)
             {
@@ -92,11 +115,13 @@ namespace JobsAndGigs.Jobs
                 {
                     _legFor = _index;
                     _resolved = false;
+                    _ring = Vector3.Zero;
                     _spot = Pos(_route[_index]);
                     StartLeg(ctx, _spot, Places.Name(_route[_index]));
                     _legLength = Math.Max(1f, Veh.Position.DistanceTo(_spot));
                     if (_index == 1) ctx.Bars.ConfigureTwoMoney(Lang.T("bar.fare"), Lang.T("bar.tip"));
                     Subtitles.Show(Lang.C("chauffeur.dest", "dest", Places.Label(_route[_index])), 4500);
+                    _guideFrom = Game.GameTime + 4600;
                 }
                 else MoveLeg(ctx, _spot, Places.Name(_route[_index]));
             }
@@ -104,11 +129,12 @@ namespace JobsAndGigs.Jobs
             {
                 EndLeg(ctx);
                 _driving = false;
+                _stillAt = 0;
                 _step = Step.Leave;
                 _stepAt = Game.GameTime;
                 _farMs = 0;
                 if (!Gone(_vip)) Function.Call(Hash.TASK_LEAVE_VEHICLE, _vip, Veh, 0);
-                return 300000;
+                return 420000; // out, in, back and on board, with time for a client who got stuck on the way
             }
             return 0;
         }
@@ -125,6 +151,7 @@ namespace JobsAndGigs.Jobs
             _retried = false;
             _boardMs = VehLost || Gone(_vip) ? MinBoardMs : Math.Max(MinBoardMs, 15000 + WalkMs(_vip.Position.DistanceTo(Veh.Position)));
             _stepAt = Game.GameTime;
+            _pausedMs = 0;
             BoardRear(-99);
         }
 
@@ -134,7 +161,8 @@ namespace JobsAndGigs.Jobs
             VehicleSeat? seat = FreeSeat(Veh, 1, skip);
             if (!seat.HasValue) return false;
             _seat = seat.Value;
-            _stepAt = Game.GameTime;
+            _stepAt = _gapAt = _boardTickAt = Game.GameTime;
+            _bestGap = float.MaxValue;
             Board(_vip, Veh, _seat);
             return true;
         }
@@ -144,6 +172,16 @@ namespace JobsAndGigs.Jobs
         {
             if (_vip.IsInVehicle(Veh)) return 1;
             if (!FreeSeat(Veh, 1).HasValue && !_vip.IsGettingIntoVehicle) Help.ShowThisFrame(Lang.C("work.full"));
+            // Not getting any closer: stuck behind something until the safety net brings them round, so their patience doesn't run out meanwhile.
+            int now = Game.GameTime, step = now - _boardTickAt;
+            _boardTickAt = now;
+            float gap = _vip.Position.DistanceTo(Veh.Position);
+            if (gap < _bestGap - 1f) { _bestGap = gap; _gapAt = now; }
+            if (now - _gapAt > 5000 && !_vip.IsGettingIntoVehicle && _pausedMs < MostPauseMs && step > 0 && step < 1000)
+            {
+                _stepAt += step;
+                _pausedMs += step;
+            }
             if (Game.GameTime - _stepAt < _boardMs) return 0;
             if (_retried) return -1;
             _retried = true;
@@ -186,8 +224,9 @@ namespace JobsAndGigs.Jobs
             _vip.Position = to;
             _spot = to;
             Target = to;
-            ParkReach = Roads.Reach(to, 24f, 45f);
-            ctx.Blips.MoveStop(to, Places.Name(_route[stop]), BlipColor.Yellow);
+            ParkReach = Roads.Reach(to, StopReach, 30f);
+            _ring = JobGuide.KerbMark(to, ParkReach);
+            ctx.Blips.MoveStop(to, Places.Name(_route[stop]), stop == 0 ? BlipColor.Blue : BlipColor.Yellow);
             return true;
         }
 
@@ -201,12 +240,14 @@ namespace JobsAndGigs.Jobs
         private JobState ToPickup(Ped player, JobContext ctx)
         {
             float d = SpotResolver.HorizontalDistance(player.Position, _spot);
-            if (!_spawnAsked && SpotResolver.Near(_spot, d))
+            // Out on the pavement before the limo is in sight, not appearing in front of it.
+            if (!_spawnAsked && SpotResolver.Near(_spot, d, SpawnRange))
             {
                 _spawnAsked = true;
                 _spot = Roads.WaitingSpot(_spot);
-                ParkReach = Roads.Reach(_spot, 24f, 45f);
-                ctx.Blips.MoveStop(_spot, Places.Name(_route[0]), BlipColor.Yellow);
+                ParkReach = Roads.Reach(_spot, StopReach, 30f);
+                _ring = JobGuide.KerbMark(_spot, ParkReach);
+                ctx.Blips.MoveStop(_spot, Places.Name(_route[0]), BlipColor.Blue);
                 _pedReq.Begin(Models[ctx.Rng.Next(Models.Length)]);
                 return JobState.ToPickup; // the place may have moved, so measure again first
             }
@@ -218,10 +259,14 @@ namespace JobsAndGigs.Jobs
                 if (_vip == null) return JobState.Interrupted;
                 _vipHealth = _vip.Health;
             }
+            bool quiet = JobGuide.RunnerTalking(Veh);
+            _guide.Show("chauffeur.obj.pickup", quiet);
+            JobGuide.Ring(_ring, CoronaKind.Pickup, StopRing, quiet);
             if (_vip != null && Rescue(ctx, 0)) return JobState.ToPickup;
-            if (_vip == null || d > ParkReach || !player.IsInVehicle(Veh) || Veh.Speed > 0.5f) return JobState.ToPickup;
+            if (_vip == null || !Parked()) return JobState.ToPickup;
 
-            if (VehicleCheck.IsDamagedOrUnsafe(Veh) || Veh.BodyHealth < 850f)
+            // Scrapes were judged when the call was offered; here only a car nobody would get into counts.
+            if (Veh.IsDead || Veh.IsOnFire || Function.Call<float>(Hash.GET_ENTITY_UPRIGHT_VALUE, Veh) < 0.5f)
             {
                 Subtitles.Show(Lang.C("chauffeur.refuse"), 4500);
                 Speech.Say(_vip, NpcSpeech.Dismiss);
@@ -239,7 +284,9 @@ namespace JobsAndGigs.Jobs
             if (PollVehicle(Veh, out damage, out brake))
             {
                 double before = Condition;
-                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.35) - (brake && damage < 12 ? 4 : 0));
+                bool hard = brake && damage < 12;
+                Condition = WorkRules.Clamp100(Condition - WorkRules.CrashLoss(damage, 0.35) - (hard && !_braking ? 4 : 0)); // one hard stop costs once
+                _braking = hard;
                 if (before > 60 && Condition <= 60 || before > 35 && Condition <= 35)
                 {
                     Speech.Say(_vip, NpcSpeech.Annoyed);
@@ -254,9 +301,10 @@ namespace JobsAndGigs.Jobs
                 Estimate = p.Total;
                 ctx.Bars.UpdateTwoMoney(p.Fare, p.Tip);
             }
+            bool quiet = JobGuide.RunnerTalking(Veh) || Game.GameTime < _guideFrom;
             if (_wantsOut)
             {
-                Help.ShowThisFrame(Lang.C("taxi.stopBailOut"));
+                _guide.Show("taxi.stopBailOut", quiet);
                 if (Veh.Speed > 1f) return JobState.ToDropoff;
                 Function.Call(Hash.TASK_LEAVE_VEHICLE, _vip, Veh, 0);
                 ctx.Registry.Release(_vip);
@@ -275,11 +323,25 @@ namespace JobsAndGigs.Jobs
                 float walk = SpotResolver.HorizontalDistance(_door, _spot);
                 if (walk > 18f || Math.Abs(toDoor.Z) > 4f)
                     _door = SpotResolver.ResolveFootSpot(_spot + new Vector3(toDoor.X, toDoor.Y, 0f) * (12f / Math.Max(walk, 1f)));
-                ParkReach = Roads.Reach(_spot, 24f, 45f);
+                ParkReach = Roads.Reach(_spot, StopReach, 30f);
+                _ring = JobGuide.KerbMark(_spot, ParkReach);
                 MoveLeg(ctx, _spot, Places.Name(_route[_index]));
                 return JobState.ToDropoff; // the place may have moved, so measure again first
             }
-            return _resolved && d <= ParkReach && Veh.Speed < 0.5f && player.IsInVehicle(Veh) ? JobState.AtDropoff : JobState.ToDropoff;
+            _guide.Show("chauffeur.obj.drive", quiet);
+            JobGuide.Ring(_ring, CoronaKind.Destination, StopRing, quiet);
+            return _resolved && Parked() ? JobState.AtDropoff : JobState.ToDropoff;
+        }
+
+        /// <summary>Pulled in at the place and standing for a moment, not waiting at a red light short of it.</summary>
+        private bool Parked()
+        {
+            bool at = (SpotResolver.HorizontalDistance(Veh.Position, _spot) <= ParkReach
+                    || _ring != Vector3.Zero && SpotResolver.WithinTrigger(Veh.Position, _ring, StopRing + 2.5f, 4f)) // the corona always counts
+                && Veh.Speed < 0.5f && Game.Player.Character.IsInVehicle(Veh);
+            if (!at) { _stillAt = 0; return false; }
+            if (_stillAt == 0) _stillAt = Game.GameTime;
+            return Game.GameTime - _stillAt >= StopMs;
         }
 
         private JobState AtStop(Ped player, JobContext ctx, double dt)
@@ -319,7 +381,16 @@ namespace JobsAndGigs.Jobs
                     int most = Math.Min(50000, 8000 + WalkMs(_spot.DistanceTo(_door) + 24f));
                     if (left > 1.6f && (ms < most || ms < most + 10000 && _vip.IsOnScreen)) return JobState.AtDropoff;
                     if (left > 4f) Log.Write("Chauffeur: the client didn't reach the entrance, " + left.ToString("0") + " m short");
+                    if (_vip.IsOnScreen) { Go(Step.FadeOut); return JobState.AtDropoff; } // through the door, not gone in a blink
                     Hide(true);
+                    Go(Step.Inside);
+                    return JobState.AtDropoff;
+
+                case Step.FadeOut:
+                    Function.Call(Hash.SET_ENTITY_ALPHA, _vip, Math.Max(0, 255 - ms * 255 / FadeMs), false);
+                    if (ms < FadeMs) return JobState.AtDropoff;
+                    Hide(true);
+                    Function.Call(Hash.RESET_ENTITY_ALPHA, _vip);
                     Go(Step.Inside);
                     return JobState.AtDropoff;
 
@@ -328,11 +399,19 @@ namespace JobsAndGigs.Jobs
                     if (_farMs == 0) Help.ShowThisFrame(Lang.C(carHere || ms < _waitMs ? "chauffeur.waiting" : "chauffeur.leftBehind"));
                     if (ms < _waitMs || !carHere) return JobState.AtDropoff;
                     Hide(false);
+                    Function.Call(Hash.SET_ENTITY_ALPHA, _vip, 0, false); // back out through the door
+                    _fadeInAt = Game.GameTime;
                     StartBoarding();
                     _step = Step.Board;
                     return JobState.AtDropoff;
 
                 default:
+                    if (_fadeInAt != 0)
+                    {
+                        int faded = Game.GameTime - _fadeInAt;
+                        if (faded >= FadeMs) { _fadeInAt = 0; Function.Call(Hash.RESET_ENTITY_ALPHA, _vip); }
+                        else Function.Call(Hash.SET_ENTITY_ALPHA, _vip, faded * 255 / FadeMs, false);
+                    }
                     if (Rescue(ctx, _index)) StartBoarding();
                     int b = Boarding();
                     if (b == 0) return JobState.AtDropoff;
@@ -364,6 +443,7 @@ namespace JobsAndGigs.Jobs
         {
             _pedReq.Cancel();
             if (_vip != null && _vip.Exists() && !_vip.IsVisible) Hide(false);
+            if (_vip != null && _vip.Exists()) Function.Call(Hash.RESET_ENTITY_ALPHA, _vip);
             if (_vip != null && _vip.Exists() && !_vip.IsDead && _vip.IsInVehicle()) Function.Call(Hash.TASK_LEAVE_VEHICLE, _vip, Veh, 0);
             if (_vip != null) ctx.Registry.Release(_vip);
             _vip = null;

@@ -22,7 +22,7 @@ namespace JobsAndGigs.World
     {
         public const float MinBodyHealth = 400f;
         public const float MinEngineHealth = 400f;
-        public const float MinUprightValue = 0.95f;
+        public const float MinUprightValue = 0.7f; // tipped over, not just parked on one of the city's steep streets
 
         private static readonly VehicleSeat[] PreferredSeats =
         {
@@ -89,8 +89,9 @@ namespace JobsAndGigs.World
             return free;
         }
 
-        /// <summary>Fills dst with up to maxCount free passenger seats (rear seats first, then front passenger).</summary>
-        public static void FindFreePassengerSeats(Vehicle v, int maxCount, List<VehicleSeat> dst)
+        /// <summary>Fills dst with up to maxCount free passenger seats (rear seats first, then front passenger).
+        /// forPed: who will get in. The game's door check needs a ped, so without one every free seat counts as reachable.</summary>
+        public static void FindFreePassengerSeats(Vehicle v, int maxCount, List<VehicleSeat> dst, Ped forPed = null)
         {
             dst.Clear();
             if (v == null || !v.Exists() || maxCount <= 0) return;
@@ -100,7 +101,8 @@ namespace JobsAndGigs.World
                 int seatIdx = (int)PreferredSeats[i];
                 if (seatIdx >= maxPax) continue;
                 bool free = Function.Call<bool>(Hash.IS_VEHICLE_SEAT_FREE, v, seatIdx, true);
-                bool clear = Function.Call<bool>(Hash.IS_ENTRY_POINT_FOR_SEAT_CLEAR, v, seatIdx, false, false);
+                bool clear = forPed == null || !forPed.Exists()
+                    || Function.Call<bool>(Hash.IS_ENTRY_POINT_FOR_SEAT_CLEAR, forPed, v, seatIdx, false, true);
                 if (free && clear) dst.Add(PreferredSeats[i]);
             }
             // If entry-point check was strict due to curb angle, fall back to any free seat.

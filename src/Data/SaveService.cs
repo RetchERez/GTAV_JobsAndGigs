@@ -77,7 +77,15 @@ namespace JobsAndGigs.Data
 
             if (File.Exists(main))
             {
-                File.Replace(tmp, main, BackupPath(who, 1), true);
+                try { File.Replace(tmp, main, BackupPath(who, 1), true); }
+                catch (IOException ex)
+                {
+                    // File.Replace can fail in a synced folder (OneDrive): plain copies do the same job, just not in one step.
+                    _log("Save: File.Replace failed (" + ex.Message + "), copying instead");
+                    File.Copy(main, BackupPath(who, 1), true);
+                    File.Copy(tmp, main, true);
+                    File.Delete(tmp);
+                }
             }
             else
             {

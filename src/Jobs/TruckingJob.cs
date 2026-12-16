@@ -1,6 +1,8 @@
 // Jobs & Gigs: Trucking job from the Port of Los Santos depot (design 8.3).
 // Spawns trailer (and optional depot semi truck), monitors real hitching via TrailerWatch,
 // cargo condition, jackknife/rollover, tanker gunfire leaks, and delivery-zone unhitching.
+// Rockstar's way: the trailer to hitch is blue, the drop-off yellow with a ground corona; lateness lowers the pay
+// in steps (late, very late, last chance) the way San Andreas trucking does, and never ends the run by itself.
 using System;
 using System.Globalization;
 using GTA;
@@ -14,10 +16,12 @@ using JobsAndGigs.World;
 
 namespace JobsAndGigs.Jobs
 {
-    public sealed class TruckingJob : IJob, IJobDetails
+    public sealed class TruckingJob : IJob, IJobDetails, IOwnTimeouts, ISafetyTimeout
     {
         private const float SlowDetachSpeedMps = 1.4f; // ~3 mph
         private const float YardRange = 120f; // the yard has to be loaded before anything can be parked there
+        private const int HitchMs = 600000;   // walking to the truck and backing onto a trailer can take a few tries
+        private const float CoronaRange = 400f; // the drop-off corona shows from this close, like Rockstar's own drop-offs
         private static readonly string[] BaseSemiModels = { "phantom", "packer", "hauler" };
 
         private readonly TruckLoadOffer _load;
@@ -54,6 +58,8 @@ namespace JobsAndGigs.Jobs
         private bool _trailerDestroyed;
         private Vector3 _destSpot;
         private bool _destResolved;
+        private int _late;               // 0 on time, 1 late, 2 very late, 3 last chance
+        private string _objHitch, _objRehitch, _objDeliver, _objUnhitch, _helpUnhitch, _helpSlow; // built once, not every frame
 
         public DutyJob Kind { get { return DutyJob.Trucking; } }
         public string BrandName { get { return Lang.T("brand.trucking"); } }
@@ -129,13 +135,21 @@ namespace JobsAndGigs.Jobs
                 _farFromYard = player != null && player.Exists() && player.Position.DistanceTo(_trailerSpawnPos) > YardRange;
                 if (!_farFromYard) _trailerReq.Begin(_load.TrailerModel);
                 _target = _trailerSpawnPos;
-                ctx.Blips.SetStop(_trailerSpawnPos, Lang.T("trucking.blip.trailer"), BlipColor.Yellow, BlipSprite.Truck, _farFromYard);
-                Help.Show(Lang.C("trucking.prompt.hitch"), 5000, true);
+                ctx.Blips.SetStop(_trailerSpawnPos, Lang.T("trucking.blip.trailer"), BlipColor.Blue, BlipSprite.Truck, _farFromYard); // something to hook up: blue
+                _objHitch = Lang.C("trucking.obj.hitch");
+                _objRehitch = Lang.C("trucking.obj.rehitch");
+                _objDeliver = Lang.C("trucking.obj.deliver");
+                _objUnhitch = Lang.C("trucking.obj.unhitch");
+                _helpUnhitch = Lang.C("trucking.help.unhitch");
+                _helpSlow = Lang.C("trucking.prompt.slowDown");
+                double km = ctx.Blips.RouteMiles / PayRules.MetersToMiles / 1000.0;
+                return Math.Max(HitchMs, RecoveryRules.ToPickupTimeoutMs(km));
             }
             else if (state == JobState.ToDropoff && _hauling)
             {
                 // Rolled out of the delivery area: the distance and time already counted stay.
                 if (!_watch.IsHitched) TrailerLost(ctx);
+                return HaulSafetyMs();
             }
             else if (state == JobState.ToDropoff)
             {
@@ -150,16 +164,60 @@ namespace JobsAndGigs.Jobs
                 _startDistToDest = player != null && player.Exists() ? player.Position.DistanceTo(_destSpot) : 2000.0;
                 _miles = ctx.Blips.RouteMiles;
                 _estimatedSeconds = Math.Max(90.0, _miles * 95.0);
+                _late = 0;
                 ctx.Bars.ConfigureProgressAndMoney(Lang.T("bar.cargo"), Lang.T("bar.pay"));
                 Sounds.Play(SoundCue.OfferPhoneAccept);
-                Subtitles.Show(Lang.C("trucking.haulStarted", "dest", Places.Label(_load.Destination)), 4500);
+                return HaulSafetyMs();
             }
             else if (state == JobState.AtDropoff)
             {
-                Help.Show(Lang.C("trucking.prompt.unhitch"), 5000, true);
                 return 300000;
             }
             return 0;
+        }
+
+        /// <summary>The haul's limit is HaulSafetyMs, only a safety net: no "Hurry up".</summary>
+        public bool IsSafetyNet(JobState s) { return s == JobState.ToDropoff; }
+
+        /// <summary>Only a net for a run that was left alone: a slow haul costs pay through the lateness steps, not the job.</summary>
+        private int HaulSafetyMs()
+        {
+            return Math.Max(1800000, (int)Math.Min(int.MaxValue / 2, _estimatedSeconds * 4000.0));
+        }
+
+        /// <summary>The bottom line for what to do now. Objective prints each text once.</summary>
+        private void Objectives(JobState state)
+        {
+            if (state == JobState.ToPickup) Objective.Show(_objHitch);
+            else if (!_watch.IsHitched && _detachLostWarning) Objective.Show(_objRehitch);
+            else if (state == JobState.AtDropoff) Objective.Show(_objUnhitch);
+            else Objective.Show(_objDeliver);
+        }
+
+        /// <summary>Graded lateness: each step costs a share of the pay and says so once.</summary>
+        private void Lateness()
+        {
+            int level = CargoRules.LateLevel(_haulElapsedSec, _estimatedSeconds);
+            if (level <= _late) return;
+            _late = level;
+            Help.Show(Lang.C(level == 1 ? "late.pay" : level == 2 ? "late.payMore" : "late.payMost"), 6000, true);
+        }
+
+        /// <summary>No hitch in time: the load goes to someone else, with no mark against the rating. Parked in the yard without unhitching: paid for the trip, no bonus.</summary>
+        public JobState OnTimeout(JobState state, JobContext ctx)
+        {
+            string why = state == JobState.ToPickup ? "trucking.hitchTimeout"
+                : state == JobState.ToDropoff ? "trucking.tooLong"
+                : state == JobState.AtDropoff ? "trucking.notUnhitched" : null;
+            if (why == null) return JobState.Idle;
+            Post(why);
+            return JobState.Interrupted;
+        }
+
+        /// <summary>Every end says why, in the phone feed.</summary>
+        private void Post(string key)
+        {
+            Notifier.Post(FeedIcon, BrandName, Lang.C("duty.subject.status"), Lang.C(key));
         }
 
         public JobState OnTickState(JobState state, JobContext ctx, double dtSeconds)
@@ -174,6 +232,7 @@ namespace JobsAndGigs.Jobs
                 _truckEngaged = true;
             }
 
+            if (_objHitch != null) Objectives(state);
             if (state == JobState.ToPickup) return TickToPickup(ctx);
             if (state == JobState.ToDropoff) return TickToDropoff(ctx, dtSeconds);
             if (state == JobState.AtDropoff) return TickAtDropoff(ctx, dtSeconds);
@@ -200,6 +259,7 @@ namespace JobsAndGigs.Jobs
                 {
                     _truckReq.Cancel();
                     _trailerReq.Cancel();
+                    Post("work.calledOff");
                     return JobState.Interrupted;
                 }
 
@@ -232,7 +292,7 @@ namespace JobsAndGigs.Jobs
                 ClearSpotOfAmbientVehicles(trSpot, 10.0f);
                 _trailer = GTA.World.CreateVehicle(_trailerReq.Model, trSpot, _trailerHeading);
                 _trailerReq.ReleaseModel();
-                if (_trailer == null || !_trailer.Exists()) return JobState.Interrupted;
+                if (_trailer == null || !_trailer.Exists()) { Post("work.calledOff"); return JobState.Interrupted; }
                 _trailer.PlaceOnGround();
                 ctx.Registry.TrackTrailer(_trailer, Markers.MakePlate(1, Markers.RoleTrailer));
                 _spawnDone = true;
@@ -249,7 +309,7 @@ namespace JobsAndGigs.Jobs
             if (SpotResolver.HorizontalDistance(_trailer.Position, _target.Value) > 2f)
             {
                 _target = _trailer.Position;
-                ctx.Blips.MoveStop(_trailer.Position, Lang.T("trucking.blip.trailer"), BlipColor.Yellow, BlipSprite.Truck, false);
+                ctx.Blips.MoveStop(_trailer.Position, Lang.T("trucking.blip.trailer"), BlipColor.Blue, BlipSprite.Truck, false);
             }
             return JobState.ToPickup;
         }
@@ -284,7 +344,7 @@ namespace JobsAndGigs.Jobs
         {
             if (_trailer == null || !_trailer.Exists() || _trailer.IsDead) return TrailerGone();
 
-            _haulElapsedSec += dtSeconds;
+            if (!ctx.HeldByWanted) _haulElapsedSec += dtSeconds; // the police hold the job: the late clock waits
             if (ctx.Blips.RouteMeasured && ctx.Blips.RouteMiles > 0)
             {
                 _miles = ctx.Blips.RouteMiles;
@@ -322,12 +382,19 @@ namespace JobsAndGigs.Jobs
             }
 
             if (_watch.DetachedMs >= TrailerWatch.ReHitchTimeoutMs)
+            {
+                Post("trucking.lostTrailer");
                 return JobState.Interrupted; // partial pay (design 8.3)
+            }
+
+            Lateness();
+            DrawDropOff();
 
             _payEstimate = CurrentPay(ctx);
             ctx.Bars.UpdateProgressAndMoney((float)_watch.Condition, _payEstimate);
 
-            if (inZone && _watch.IsHitched)
+            // Inside the area, hitched or not: a trailer that came loose on the kerb at the gate is still delivered.
+            if (inZone)
                 return JobState.AtDropoff;
 
             return JobState.ToDropoff;
@@ -337,14 +404,22 @@ namespace JobsAndGigs.Jobs
         {
             _detachLostWarning = true;
             Help.Show(Lang.C("trucking.warn.rehitch"), 5000, true);
-            ctx.Blips.MoveStop(_trailer.Position, Lang.T("trucking.blip.trailer"), BlipColor.Yellow, BlipSprite.Truck, false);
+            ctx.Blips.MoveStop(_trailer.Position, Lang.T("trucking.blip.trailer"), BlipColor.Blue, BlipSprite.Truck, false);
+        }
+
+        /// <summary>A yellow corona the size of the delivery area, once it is near, like Rockstar's drop-offs.</summary>
+        private void DrawDropOff()
+        {
+            if (_detachLostWarning || _truck == null || !_truck.Exists()) return;
+            if (SpotResolver.HorizontalDistance(_truck.Position, _destSpot) > CoronaRange) return;
+            Corona.Draw(_destSpot, CoronaKind.Destination, Math.Max(3f, _load.Destination.Radius), CoronaRange);
         }
 
         /// <summary>Distance pay scaled by the cargo's condition, for the PAY bar and the final pay alike.</summary>
         private int CurrentPay(JobContext ctx)
         {
             PayRules.Payout full = PayRules.Compute(ctx.Config.TruckingBase, ctx.Config.TruckingPerMile, _miles, ctx.Config.PayScale, 0, 0, false);
-            return (int)Math.Round(full.Total * Math.Max(0.25, _watch.Condition / 100.0));
+            return (int)Math.Round(full.Total * Math.Max(0.25, _watch.Condition / 100.0) * CargoRules.LatePay(_late));
         }
 
         private JobState TickAtDropoff(JobContext ctx, double dtSeconds)
@@ -356,6 +431,7 @@ namespace JobsAndGigs.Jobs
             _watch.Update(_truck, _trailer, inZone, dtSeconds);
             _payEstimate = CurrentPay(ctx);
             ctx.Bars.UpdateProgressAndMoney((float)_watch.Condition, _payEstimate);
+            DrawDropOff();
 
             if (!inZone && _watch.IsHitched)
                 return JobState.ToDropoff;
@@ -363,9 +439,9 @@ namespace JobsAndGigs.Jobs
             if (_watch.IsHitched)
             {
                 if (_truck != null && _truck.Exists() && _truck.Speed <= SlowDetachSpeedMps)
-                    Help.ShowThisFrame(Lang.C("trucking.prompt.unhitch"));
+                    Help.ShowThisFrame(_helpUnhitch);
                 else
-                    Help.ShowThisFrame(Lang.C("trucking.prompt.slowDown"));
+                    Help.ShowThisFrame(_helpSlow);
                 return JobState.AtDropoff;
             }
 
@@ -393,6 +469,8 @@ namespace JobsAndGigs.Jobs
             // Never clear if the player or their current vehicle is sitting right on the spawn spot.
             Ped ped = Game.Player.Character;
             if (ped != null && ped.Exists() && ped.Position.DistanceTo(pos) < radius + 2.0f) return;
+            // Traffic the player can see never vanishes; the strip was picked because it was free anyway.
+            if (Function.Call<bool>(Hash.IS_SPHERE_VISIBLE, pos.X, pos.Y, pos.Z, radius)) return;
             Function.Call(Hash.CLEAR_AREA_OF_VEHICLES, pos.X, pos.Y, pos.Z, radius, false, false, false, false, false);
         }
 
@@ -414,6 +492,7 @@ namespace JobsAndGigs.Jobs
                 "cond", ((int)Math.Round(_watch.Condition)).ToString(CultureInfo.InvariantCulture),
                 "stars", RatingRules.QualityToStars(quality));
             if (!string.IsNullOrEmpty(bonus)) summary += " (" + bonus + ")";
+            if (_late > 0) summary += " " + Lang.C("trucking.lateDone");
             if (_spawnedDepotTruck) summary += " " + Lang.C("trucking.returnBonusHint");
 
             return new JobResult

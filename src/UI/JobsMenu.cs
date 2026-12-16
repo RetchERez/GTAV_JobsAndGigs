@@ -69,6 +69,8 @@ namespace JobsAndGigs.UI
         private readonly Func<string> _getLanguageChoice;
         private readonly Action<string> _setLanguageChoice;
         private readonly Action _onSettingsChanged;
+        private readonly Action<Action<SavedSettings>> _shareSetting;
+        private readonly List<string> _langCodes = new List<string>(); // codes behind the Language row, after "auto"
 
         private bool _syncing;
         private bool _rowsActive;
@@ -91,7 +93,9 @@ namespace JobsAndGigs.UI
             Action cancelJob = null,
             Func<string> getLanguageChoice = null,
             Action<string> setLanguageChoice = null,
-            Action onSettingsChanged = null)
+            Action onSettingsChanged = null,
+            Action<Action<SavedSettings>> shareSetting = null,
+            int gameLanguage = 0)
         {
             _config = config;
             _getSave = getSave;
@@ -105,6 +109,7 @@ namespace JobsAndGigs.UI
             _getLanguageChoice = getLanguageChoice;
             _setLanguageChoice = setLanguageChoice;
             _onSettingsChanged = onSettingsChanged;
+            _shareSetting = shareSetting;
 
             _main = new NativeMenu(Lang.T("menu.jobs.title"), Lang.T("menu.jobs.subtitle"));
             MenuStyle.Apply(_main, true);
@@ -249,16 +254,26 @@ namespace JobsAndGigs.UI
             _saveOutfit = new NativeListItem<string>(Lang.T("menu.settings.saveOutfit"), Lang.T("menu.settings.saveOutfit.desc"), OutfitJobs());
             _saveOutfit.Activated += (s, e) => SaveOutfit();
 
-            var langLabels = new string[Lang.Names.Length + 1];
-            langLabels[0] = Lang.T("menu.settings.language.auto");
-            for (int i = 0; i < Lang.Names.Length; i++) langLabels[i + 1] = Lang.Names[i];
-            _setLanguage = new NativeListItem<string>(Lang.T("menu.settings.language"), Lang.T("menu.settings.language.desc"), langLabels);
-            _setLanguage.ItemChanged += (s, e) =>
+            // Japanese, Korean and Chinese only draw when the game itself runs in that language, so the others leave them out.
+            string gameCode = Lang.CodeForGame(gameLanguage);
+            var langLabels = new List<string> { Lang.T("menu.settings.language.auto") };
+            for (int i = 0; i < Lang.Codes.Length; i++)
+            {
+                if (Lang.NeedsGameFont(Lang.Codes[i]) && Lang.Codes[i] != gameCode) continue;
+                _langCodes.Add(Lang.Codes[i]);
+                langLabels.Add(Lang.Names[i]);
+            }
+            _setLanguage = new NativeListItem<string>(Lang.T("menu.settings.language"), Lang.T("menu.settings.language.desc"), langLabels.ToArray());
+            // Left/Right only picks; Enter applies, so scrolling through the list doesn't switch the mod's language at every step.
+            _setLanguage.Activated += (s, e) =>
             {
                 if (_syncing || _setLanguageChoice == null) return;
-                string code = e.Index == 0 ? "auto" : Lang.Codes[e.Index - 1];
+                int at = _setLanguage.SelectedIndex;
+                string code = at <= 0 ? "auto" : _langCodes[at - 1];
+                string current = _getLanguageChoice != null ? _getLanguageChoice() : "auto";
+                if (code.Equals(current, StringComparison.OrdinalIgnoreCase)) return;
                 _setLanguageChoice(code);
-                string label = e.Index == 0 ? Lang.T("menu.settings.language.auto") : Lang.Names[e.Index - 1];
+                string label = at <= 0 ? Lang.T("menu.settings.language.auto") : _setLanguage.Items[at];
                 Notifier.Post("CHAR_DEFAULT", Lang.T("brand.mod"), Lang.T("duty.subject.status"),
                     Lang.T("menu.settings.language.changed", "lang", label));
             };
@@ -610,7 +625,7 @@ namespace JobsAndGigs.UI
             if (st == null) return;
 
             menu.Add(new NativeItem(Lang.T("menu.stats.rating"), "",
-                st.AverageRating() <= 0 ? Lang.T("menu.today.noRating") : Lang.T("menu.stats.ratingValue", "rating", st.AverageRating().ToString("0.0", CultureInfo.InvariantCulture))));
+                st.RatingHistory == null || st.RatingHistory.Count == 0 ? Lang.T("menu.today.noRating") : Lang.T("menu.stats.ratingValue", "rating", st.AverageRating().ToString("0.0", CultureInfo.InvariantCulture))));
             menu.Add(new NativeItem(Lang.T("menu.stats.completed"), "", st.Completed.ToString("N0", CultureInfo.InvariantCulture)));
             menu.Add(new NativeItem(Lang.T("menu.stats.failed"), "", st.Failed.ToString("N0", CultureInfo.InvariantCulture)));
             menu.Add(new NativeItem(Lang.T("menu.stats.interrupted"), "", st.Interrupted.ToString("N0", CultureInfo.InvariantCulture)));
@@ -644,8 +659,8 @@ namespace JobsAndGigs.UI
                 _setOutfits.Checked = ov != null && ov.WorkOutfits.HasValue ? ov.WorkOutfits.Value : _config.WorkOutfits;
                 string choice = _getLanguageChoice != null ? _getLanguageChoice() : "auto";
                 int idx = 0;
-                for (int i = 0; i < Lang.Codes.Length; i++)
-                    if (Lang.Codes[i].Equals(choice, StringComparison.OrdinalIgnoreCase)) { idx = i + 1; break; }
+                for (int i = 0; i < _langCodes.Count; i++)
+                    if (_langCodes[i].Equals(choice, StringComparison.OrdinalIgnoreCase)) { idx = i + 1; break; }
                 _setLanguage.SelectedIndex = idx;
             }
             finally
@@ -686,6 +701,7 @@ namespace JobsAndGigs.UI
             apply(s.Settings);
             if (_onSettingsChanged != null) _onSettingsChanged();
             if (_saveNow != null) _saveNow();
+            if (_shareSetting != null) _shareSetting(apply); // the same choice for Michael, Franklin and Trevor
         }
     }
 }

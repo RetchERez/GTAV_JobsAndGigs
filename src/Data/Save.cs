@@ -146,6 +146,8 @@ namespace JobsAndGigs.Data
         /// <summary>What they wore before the work outfit went on, and that outfit. Both null while they wear their own clothes.</summary>
         [DataMember] public int[] OwnClothes;
         [DataMember] public int[] WornOutfit;
+        /// <summary>What actually went on with WornOutfit: a part the game turned down stays as it was. Null in older saves.</summary>
+        [DataMember] public int[] WornParts;
 
         public int[] OutfitFor(DutyJob job)
         {

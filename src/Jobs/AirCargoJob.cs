@@ -17,7 +17,8 @@ namespace JobsAndGigs.Jobs
         public const int Drops = 3;
         public const float Near = 900f, Far = 4500f;
         private const int Spares = 2, LegMs = 600000, LandMs = 900000;
-        private const float CueRange = 400f, FieldRange = 450f;
+        private const float CueRange = 400f, FieldRange = 900f; // FieldRange: anywhere on the airfield, whichever end of the runway the plane rolls out at
+        private const float LandCorona = 10f, CoronaRange = 1500f; // a yellow corona marks the apron for the landing; drops get none, as Rockstar's air drops have none
         public static readonly StopType[] Yards = { StopType.TruckDest };
 
         private readonly List<Stop> _drops;
@@ -35,6 +36,7 @@ namespace JobsAndGigs.Jobs
         private bool _hit, _resolved;
         private double _score, _hitScore;
         private Vector3 _spot, _legFrom;
+        private readonly string _objDrop, _objLand; // built once, not every frame
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -62,6 +64,8 @@ namespace JobsAndGigs.Jobs
             Estimate = Payout(ctx, 0.8, false, miles).Total;
             Done = 0;
             OfferSummary = Lang.C("aircargo.offer", "count", drops.Count, "est", Money(Estimate)) + " (" + Lang.Miles(miles) + ")";
+            _objDrop = Lang.C("aircargo.obj.drop");
+            _objLand = Lang.C("aircargo.obj.land");
         }
 
         private bool Returning { get { return _index >= _drops.Count; } }
@@ -84,15 +88,15 @@ namespace JobsAndGigs.Jobs
             _resolved = false;
             _legFrom = Game.Player.Character.Position;
             Target = _spot;
-            ctx.Blips.SetStop(_spot, Places.Name(s), BlipColor.Yellow, BlipSprite.Standard, false);
-            if (Returning) Help.Show(Lang.C("aircargo.return"), 7000, true);
-            else if (_index == 0) Help.Show(Lang.C("aircargo.start"), 8000, true);
+            // A drop shows the area a crate counts in, like Rockstar's own drop zones; the airfield is a plain destination.
+            ctx.Blips.SetStop(_spot, Places.Name(s), BlipColor.Yellow, BlipSprite.Standard, false, Returning ? 0f : (float)DropRules.CrateOnTarget);
+            if (!Returning && _index == 0) Help.ShowOnce("aircargo.start", Lang.C("aircargo.start"));
             return Returning ? LandMs : LegMs;
         }
 
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
-            if (state == JobState.AtDropoff) return JobState.Interrupted; // never landed: paid for the drops only
+            if (state == JobState.AtDropoff) { Feed("aircargo.notLanded"); return JobState.Interrupted; } // never landed: paid for the drops only
             if (state == JobState.ToPickup) return JobState.Idle;
             Feed("work.stopSkipped");
             return Next();
@@ -104,7 +108,8 @@ namespace JobsAndGigs.Jobs
             Miles += PayRules.RouteMiles(0, SpotResolver.HorizontalDistance(_legFrom, _spot));
             _index++;
             _resultAt = 0;
-            return Returning && Done == 0 ? JobState.Interrupted : StateNow;
+            if (Returning && Done == 0) { Feed("aircargo.noneLanded"); return JobState.Interrupted; }
+            return StateNow;
         }
 
         public override JobState OnTickState(JobState state, JobContext ctx, double dt)
@@ -129,9 +134,11 @@ namespace JobsAndGigs.Jobs
                 StopSmoke(); // lit again on the real ground
             }
             if (!Returning && d < SmokeRange) StartSmoke();
+            Objective.Show(Returning ? _objLand : _objDrop);
             if (Returning)
             {
-                if (d > FieldRange || !player.IsInVehicle(Veh) || Veh.Speed > 3f || Veh.IsInAir) return state;
+                if (d < CoronaRange) Corona.Draw(_spot, CoronaKind.Destination, LandCorona, CoronaRange);
+                if (d > FieldRange || !player.IsInVehicle(Veh) || Veh.Speed > 3f || Veh.IsInAir || Veh.IsInWater) return state; // on the field, not the lake beside it
                 Miles += PayRules.RouteMiles(0, SpotResolver.HorizontalDistance(_legFrom, _spot));
                 return JobState.Done;
             }
@@ -165,7 +172,7 @@ namespace JobsAndGigs.Jobs
             Vector3 v = Veh.Velocity;
             double miss = DropRules.CrateMiss(_spot.X - Veh.Position.X, _spot.Y - Veh.Position.Y, v.X, v.Y, height);
             bool onTarget = miss <= DropRules.CrateOnTarget;
-            if (onTarget ? !Tap("aircargo.prompt.drop") : !Buttons.ContextTapped) return state; // pressing early wastes a crate
+            if (!onTarget || !Tap("aircargo.help.drop")) return state; // the button only drops inside the window, so a stray press wastes nothing
 
             _thrown++;
             _hitScore = DropRules.CrateScore(miss);

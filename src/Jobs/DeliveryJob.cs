@@ -21,6 +21,9 @@ namespace JobsAndGigs.Jobs
         private const float DoorMaxDz = 4.5f;
         private const float RoughCrashHealthJump = 45.0f;
         private const int RoughCooldownMs = 3000;
+        private const float RingRadius = 1.25f;   // the yellow corona at each door, like Pizza This
+        private const float RingStep = 1.7f;      // stepping into it hands over (or collects) without a button
+        private const float WalkHintDist = 30f;   // in a vehicle this close: park and walk the rest
 
         // Verified base-game ambient pedestrian models grouped by area (city, upscale, county).
         private static readonly string[] CityCustomerModels =
@@ -66,13 +69,21 @@ namespace JobsAndGigs.Jobs
         private bool _carrying;
         private int _meterAt;
         private bool _customerHurtByPlayer;
-        private bool _pickupParkNudged;
-        private bool _dropoffParkNudged;
+        private readonly JobGuide _guide = new JobGuide();
         private Vector3 _pickupSpot;
         private Vector3 _dropoffSpot;
         private bool _pickupResolved;
         private readonly Stranded _stranded = new Stranded();
         private bool _dropoffResolved;
+        private bool _pickupEntered;
+        private int _lastInTrackedAt; // when the player was last inside the vehicle the order rides in
+        private bool _wasInTracked;
+        private Vector3 _meetAt;     // where the customer walks to for the hand-over
+        private int _meetTaskAt;
+
+        private const int StepWalkUp = 4;          // the customer walks out to the player
+        private const int WalkUpLimitMs = 12000;   // then the order is left at the door instead
+        private const float CustomerSpawnAway = 5.0f;
 
         public DutyJob Kind { get { return DutyJob.Delivery; } }
         public string BrandName { get { return Lang.T("brand.delivery"); } }
@@ -137,13 +148,18 @@ namespace JobsAndGigs.Jobs
 
             if (state == JobState.ToPickup)
             {
-                _pickupSpot = new Vector3(_pickup.X, _pickup.Y, _pickup.Z);
-                _pickupResolved = false;
+                if (!_pickupEntered) // stepping back from the counter keeps the door already found and its blip
+                {
+                    _pickupEntered = true;
+                    _pickupSpot = new Vector3(_pickup.X, _pickup.Y, _pickup.Z);
+                    _pickupResolved = false;
+                    ctx.Blips.SetStop(_pickupSpot, Places.Name(_pickup), BlipColor.Yellow);
+                    ctx.Picker.Remember(_pickup.Id);
+                }
                 _target = _pickupSpot;
-                ctx.Blips.SetStop(_pickupSpot, Places.Name(_pickup), BlipColor.Yellow);
-                ctx.Picker.Remember(_pickup.Id);
             }
             else if (state == JobState.AtPickup) return 180000;
+            else if (state == JobState.AtDropoff) return 180000;
             else if (state == JobState.ToDropoff && !_carrying) // stepping back from the door must not restart the trip
             {
                 _carrying = true;
@@ -207,15 +223,10 @@ namespace JobsAndGigs.Jobs
             }
 
             float dist2D = SpotResolver.HorizontalDistance(ped.Position, _pickupSpot);
-            if (ped.IsInVehicle())
-            {
-                if (!_pickupParkNudged && dist2D <= 14.0f)
-                {
-                    _pickupParkNudged = true;
-                    Help.Show(Lang.C("delivery.nudge.pickup"), 4500, false);
-                }
-                return JobState.ToPickup;
-            }
+            bool quiet = JobGuide.RunnerTalking(null);
+            _guide.Show(ped.IsInVehicle() && dist2D <= WalkHintDist ? "delivery.obj.walk" : "delivery.obj.pickup", quiet);
+            if (_pickupResolved) JobGuide.Ring(_pickupSpot, CoronaKind.Destination, RingRadius, quiet);
+            if (ped.IsInVehicle()) return JobState.ToPickup;
             if (SpotResolver.WithinTrigger(ped.Position, _pickupSpot, DoorInteractDist, DoorMaxDz))
                 return JobState.AtPickup;
             return JobState.ToPickup;
@@ -230,8 +241,10 @@ namespace JobsAndGigs.Jobs
                 if (ped.IsInVehicle() || !SpotResolver.WithinTrigger(ped.Position, door, DoorInteractDist + 1.5f, DoorMaxDz + 1.5f))
                     return JobState.ToPickup;
 
-                Help.ShowThisFrame(Lang.C("delivery.prompt.pickup"));
-                if (Buttons.ContextTapped)
+                JobGuide.Ring(door, CoronaKind.Destination, RingRadius, JobGuide.RunnerTalking(null));
+                bool inRing = SpotResolver.WithinTrigger(ped.Position, door, RingStep, DoorMaxDz);
+                if (!inRing) Help.ShowThisFrame(Lang.C("delivery.prompt.pickup"));
+                if (inRing || Buttons.ContextTapped)
                 {
                     Help.Clear();
                     Function.Call(Hash.TASK_TURN_PED_TO_FACE_COORD, ped, door.X, door.Y, door.Z, 700);
@@ -281,17 +294,17 @@ namespace JobsAndGigs.Jobs
 
         private JobState TickToDropoff(Ped ped, JobContext ctx, double dtSeconds)
         {
-            // The order rides in whatever the player last drove, until they walk off with it.
+            // The order rides in the vehicle only while the player is in it; once they get out, the bag is in their hand.
             if (_trackedVehicle != null && JobRunner.IsDestroyed(_trackedVehicle))
             {
-                if (_trackedVehicle.Exists() && _trackedVehicle.Position.DistanceTo(ped.Position) < 30f) { _failKey = "job.fail.order"; return JobState.Failed; }
+                if (ped.IsInVehicle(_trackedVehicle) || _wasInTracked && Game.GameTime - _lastInTrackedAt <= 2000) { _failKey = "job.fail.order"; return JobState.Failed; }
                 _trackedVehicle = null;
             }
 
-            _carryElapsedSec += dtSeconds;
+            if (!ctx.HeldByWanted) _carryElapsedSec += dtSeconds; // the police hold the job: the food clock waits
             if (ctx.Blips.RouteMeasured && ctx.Blips.RouteMiles > 0) _miles = ctx.Blips.RouteMiles;
 
-            UpdateBagVisibilityAndRoughness(ped);
+            UpdateBagVisibilityAndRoughness(ped, true);
 
             UpdateMeter(ctx);
 
@@ -316,15 +329,10 @@ namespace JobsAndGigs.Jobs
             }
 
             float dist2D = SpotResolver.HorizontalDistance(ped.Position, _dropoffSpot);
-            if (ped.IsInVehicle())
-            {
-                if (!_dropoffParkNudged && dist2D <= 14.0f)
-                {
-                    _dropoffParkNudged = true;
-                    Help.Show(Lang.C("delivery.nudge.dropoff"), 4500, false);
-                }
-                return JobState.ToDropoff;
-            }
+            bool quiet = JobGuide.RunnerTalking(null);
+            _guide.Show(ped.IsInVehicle() && dist2D <= WalkHintDist ? "delivery.obj.walk" : "delivery.obj.dropoff", quiet);
+            if (_dropoffResolved) JobGuide.Ring(_dropoffSpot, CoronaKind.Destination, RingRadius, quiet);
+            if (ped.IsInVehicle()) return JobState.ToDropoff;
             if (SpotResolver.WithinTrigger(ped.Position, _dropoffSpot, DoorInteractDist, DoorMaxDz))
                 return JobState.AtDropoff;
 
@@ -358,9 +366,9 @@ namespace JobsAndGigs.Jobs
 
         private JobState TickAtDropoff(Ped ped, JobContext ctx, double dtSeconds)
         {
-            if (_subStep == 0) _carryElapsedSec += dtSeconds; // the food stops cooling once they're at the door with you
+            if (_subStep == 0 && !ctx.HeldByWanted) _carryElapsedSec += dtSeconds; // the food stops cooling once they're at the door with you
             UpdateMeter(ctx);
-            UpdateBagVisibilityAndRoughness(ped);
+            UpdateBagVisibilityAndRoughness(ped, _subStep == 0); // a bump from the customer during the hand-over is not a dropped bag
 
             // Failure check: player hurt or killed the customer ped (design 8.1 table).
             if (_customer != null && _customer.Exists() && (_customer.IsDead || _customer.Health < _customer.MaxHealth - 5) && HurtByPlayer(_customer))
@@ -377,8 +385,10 @@ namespace JobsAndGigs.Jobs
                 if (ped.IsInVehicle() || !SpotResolver.WithinTrigger(ped.Position, door, DoorInteractDist + 1.5f, DoorMaxDz + 1.5f))
                     return JobState.ToDropoff;
 
-                Help.ShowThisFrame(Lang.C(_leaveAtDoor ? "delivery.prompt.leaveDoor" : "delivery.prompt.dropoff"));
-                if (Buttons.ContextTapped)
+                JobGuide.Ring(door, CoronaKind.Destination, RingRadius, JobGuide.RunnerTalking(null));
+                bool inRing = SpotResolver.WithinTrigger(ped.Position, door, RingStep, DoorMaxDz);
+                if (!inRing) Help.ShowThisFrame(Lang.C(_leaveAtDoor ? "delivery.prompt.leaveDoor" : "delivery.prompt.dropoff"));
+                if (inRing || Buttons.ContextTapped)
                 {
                     Help.Clear();
                     Function.Call(Hash.TASK_TURN_PED_TO_FACE_COORD, ped, door.X, door.Y, door.Z, 700);
@@ -417,32 +427,71 @@ namespace JobsAndGigs.Jobs
                 if (_leaveAtDoor || cStat != LoadStatus.Ready)
                 {
                     _custReq.Cancel();
-                    if (_bag != null && _bag.Exists())
-                    {
-                        Function.Call(Hash.DETACH_ENTITY, _bag, true, true);
-                        _bag.Position = door;
-                        ctx.Registry.Release(_bag);
-                        _bag = null;
-                    }
-                    Subtitles.Show(Lang.C("delivery.leftAtDoor"), 3000);
-                    _subStep = 3;
-                    _subStepAt = Game.GameTime;
+                    LeaveAtDoor(ctx, door);
                     return JobState.AtDropoff;
                 }
 
-                // Spawn customer facing out at the doorway.
-                _customer = GTA.World.CreatePed(_custReq.Model, door, _dropoff.Heading);
-                _custReq.ReleaseModel();
-                if (_customer != null && _customer.Exists())
+                // The customer comes out from somewhere the player can't see and walks up, instead of appearing on the spot.
+                Vector3 from = CustomerSpawnSpot(door, ped.Position);
+                if (from == Vector3.Zero)
                 {
-                    ctx.Registry.Track(_customer, ctx.Registry.CustomersGroup);
-                    Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, _customer, true);
-                    Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, _customer, ped, 1000);
-                    Speech.Say(_customer, NpcSpeech.Greet);
+                    _custReq.Cancel();
+                    LeaveAtDoor(ctx, door);
+                    return JobState.AtDropoff;
                 }
-                _animReq.Begin("mp_common");
-                _subStep = 2;
+                float face = Function.Call<float>(Hash.GET_HEADING_FROM_VECTOR_2D, ped.Position.X - from.X, ped.Position.Y - from.Y);
+                _customer = GTA.World.CreatePed(_custReq.Model, from, face);
+                _custReq.ReleaseModel();
+                if (_customer == null || !_customer.Exists())
+                {
+                    _customer = null;
+                    LeaveAtDoor(ctx, door);
+                    return JobState.AtDropoff;
+                }
+                ctx.Registry.Track(_customer, ctx.Registry.CustomersGroup);
+                Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, _customer, true);
+                WalkCustomerUp(ped);
+                _subStep = StepWalkUp;
                 _subStepAt = Game.GameTime;
+                return JobState.AtDropoff;
+            }
+
+            if (_subStep == StepWalkUp)
+            {
+                if (_customer == null || !_customer.Exists() || _customer.IsDead)
+                {
+                    if (_customer != null) ctx.Registry.Release(_customer);
+                    _customer = null;
+                    LeaveAtDoor(ctx, door);
+                    return JobState.AtDropoff;
+                }
+                // Walked off or drove away: the customer goes back in and the player can knock again.
+                if (ped.IsInVehicle() || SpotResolver.HorizontalDistance(ped.Position, door) > 15f)
+                {
+                    SendCustomerAway(ctx);
+                    _subStep = 0;
+                    return JobState.ToDropoff;
+                }
+                int now = Game.GameTime;
+                if (SpotResolver.HorizontalDistance(_customer.Position, ped.Position) <= 1.8f)
+                {
+                    Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, _customer, ped, 1000);
+                    Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, ped, _customer, 700);
+                    Speech.Say(_customer, NpcSpeech.Greet);
+                    _animReq.Begin("mp_common");
+                    _subStep = 2;
+                    _subStepAt = now;
+                    return JobState.AtDropoff;
+                }
+                if (now - _subStepAt >= WalkUpLimitMs)
+                {
+                    // Couldn't get round to the player: the order goes on the step and they collect it.
+                    SendCustomerAway(ctx);
+                    LeaveAtDoor(ctx, door);
+                    return JobState.AtDropoff;
+                }
+                if (SpotResolver.HorizontalDistance(ped.Position, _meetAt) > 2.5f && now - _meetTaskAt >= 1000)
+                    WalkCustomerUp(ped);
                 return JobState.AtDropoff;
             }
 
@@ -484,19 +533,90 @@ namespace JobsAndGigs.Jobs
                     ctx.Registry.Release(_bag);
                     _bag = null;
                 }
-                if (_customer != null && _customer.Exists())
-                {
-                    Function.Call(Hash.TASK_WANDER_STANDARD, _customer, 10.0f, 10);
-                    ctx.Registry.Release(_customer);
-                    _customer = null;
-                }
+                SendCustomerAway(ctx);
                 return JobState.Done;
             }
 
             return JobState.AtDropoff;
         }
 
-        private void UpdateBagVisibilityAndRoughness(Ped ped)
+        /// <summary>Puts the bag down at the door and moves on to the short wrap-up beat.</summary>
+        private void LeaveAtDoor(JobContext ctx, Vector3 door)
+        {
+            if (_bag != null && _bag.Exists())
+            {
+                Function.Call(Hash.DETACH_ENTITY, _bag, true, true);
+                _bag.Position = door;
+                ctx.Registry.Release(_bag);
+                _bag = null;
+            }
+            Subtitles.Show(Lang.C("delivery.leftAtDoor"), 3000);
+            _subStep = 3;
+            _subStepAt = Game.GameTime;
+        }
+
+        /// <summary>The customer goes about their business and stops being the mod's.</summary>
+        private void SendCustomerAway(JobContext ctx)
+        {
+            if (_customer != null && _customer.Exists())
+            {
+                Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, _customer, false);
+                Function.Call(Hash.TASK_WANDER_STANDARD, _customer, 10.0f, 10);
+                ctx.Registry.Release(_customer);
+            }
+            _customer = null;
+        }
+
+        /// <summary>Sends the customer to just in front of the player.</summary>
+        private void WalkCustomerUp(Ped ped)
+        {
+            Vector3 p = ped.Position;
+            Vector3 toCust = _customer.Position - p;
+            toCust.Z = 0f;
+            float len = toCust.Length();
+            _meetAt = len > 0.2f ? p + toCust * (1.1f / len) : p;
+            _meetTaskAt = Game.GameTime;
+            Function.Call(Hash.TASK_FOLLOW_NAV_MESH_TO_COORD, _customer, _meetAt.X, _meetAt.Y, _meetAt.Z, 1.0f, WalkUpLimitMs, 0.5f, 0, 40000f);
+        }
+
+        /// <summary>Somewhere a few metres from the door, away from the player and out of their sight (round a corner, behind them),
+        /// on walkable ground at the door's height. Falls back to the farthest usable spot; Vector3.Zero when there is none.</summary>
+        private static Vector3 CustomerSpawnSpot(Vector3 door, Vector3 player)
+        {
+            Vector3 away = door - player;
+            away.Z = 0f;
+            float len = away.Length();
+            Vector3 dir = len > 0.3f ? away * (1f / len) : new Vector3(0f, 1f, 0f);
+            Vector3 cam = GameplayCamera.Position;
+            Vector3 fallback = Vector3.Zero;
+            float fallbackAway = 0f;
+            int deepChecks = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                // 0, +45, -45, +90, -90, +135, -135, 180 degrees from "behind the door as seen by the player"
+                int step = (i + 1) / 2;
+                double ang = (i % 2 == 1 ? 1 : -1) * step * Math.PI / 4.0;
+                float c = (float)Math.Cos(ang), s = (float)Math.Sin(ang);
+                var d = new Vector3(dir.X * c - dir.Y * s, dir.X * s + dir.Y * c, 0f);
+                Vector3 p = door + d * CustomerSpawnAway;
+                float z;
+                if (!SpotResolver.TryGetGroundZ(p.X, p.Y, door.Z + 2f, out z) || Math.Abs(z - door.Z) > 2f) continue;
+                p.Z = z;
+                float fromPlayer = SpotResolver.HorizontalDistance(p, player);
+                if (fromPlayer < 4f) continue;
+                Vector3 head = p + new Vector3(0f, 0f, 1.6f);
+                bool onScreen = Function.Call<bool>(Hash.GET_SCREEN_COORD_FROM_WORLD_COORD, head.X, head.Y, head.Z, new OutputArgument(), new OutputArgument());
+                bool hidden = !onScreen || GTA.World.Raycast(cam, head, IntersectFlags.Map, null).DidHit;
+                if (deepChecks >= 4) break;
+                deepChecks++;
+                if (SpotResolver.Problem(p, true) != null) continue; // never inside the building or up on a roof
+                if (hidden) return p;
+                if (fromPlayer > fallbackAway) { fallbackAway = fromPlayer; fallback = p; }
+            }
+            return fallback;
+        }
+
+        private void UpdateBagVisibilityAndRoughness(Ped ped, bool countRagdoll)
         {
             bool inVeh = ped.IsInVehicle() && ped.CurrentVehicle != null;
             if (_bag != null && _bag.Exists())
@@ -506,6 +626,8 @@ namespace JobsAndGigs.Jobs
             if (inVeh)
             {
                 Vehicle v = ped.CurrentVehicle;
+                _lastInTrackedAt = now;
+                _wasInTracked = true;
                 if (v != _trackedVehicle)
                 {
                     _trackedVehicle = v;
@@ -529,7 +651,7 @@ namespace JobsAndGigs.Jobs
             else
             {
                 bool rag = ped.IsRagdoll;
-                if (rag && !_wasRagdoll && now - _lastRoughAt >= RoughCooldownMs)
+                if (countRagdoll && rag && !_wasRagdoll && now - _lastRoughAt >= RoughCooldownMs)
                 {
                     _lastRoughAt = now;
                     if (_roughRides < TemperatureRules.MaxRoughRides)
@@ -621,7 +743,7 @@ namespace JobsAndGigs.Jobs
             _custReq.Cancel();
             _animReq.Cancel();
             if (_bag != null) { ctx.Registry.Despawn(_bag); _bag = null; }
-            if (_customer != null) { ctx.Registry.Release(_customer); _customer = null; }
+            SendCustomerAway(ctx);
         }
     }
 }

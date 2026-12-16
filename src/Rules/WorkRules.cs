@@ -5,40 +5,31 @@ using JobsAndGigs.Data;
 
 namespace JobsAndGigs.Rules
 {
-    /// <summary>Decides when the "hold to start" prompt shows: once per time in a vehicle, for 6 s, never while wanted or busy,
-    /// and not again for the same vehicle within 5 minutes.</summary>
+    /// <summary>Decides when the "hold to start" prompt shows: every time the player sits in a work vehicle, for as long as they
+    /// stay in it, never while wanted or busy. Driving off without starting puts it away until they next get in.</summary>
     public sealed class StartPromptRules
     {
-        public const int ShowMs = 6000;
-        public const int RepeatMs = 300000;
+        public const float DriveOffSpeed = 8f;  // m/s, about 18 mph
+        public const int DriveOffMs = 2000;
 
-        private int _vehicle;
-        private bool _shown;
-        private int _showUntil;
-        private readonly Dictionary<int, int> _lastShown = new Dictionary<int, int>();
+        private int _vehicle, _fastSince;
+        private bool _dismissed;
 
         /// <summary>vehicle = handle of a matching work vehicle being driven, or 0. blocked = wanted, job running, menu open.</summary>
-        public bool Update(int vehicle, bool blocked, int now)
+        public bool Update(int vehicle, bool blocked, int now, float speed = 0f)
         {
-            if (vehicle != _vehicle) { _vehicle = vehicle; _shown = false; _showUntil = 0; }
-            if (vehicle == 0) return false;
-            if (_showUntil > now)
+            if (vehicle != _vehicle) { _vehicle = vehicle; _dismissed = false; _fastSince = 0; }
+            if (vehicle == 0 || blocked) return false;
+            if (speed > DriveOffSpeed)
             {
-                if (!blocked) return true;
-                _showUntil = 0;
-                return false;
+                if (_fastSince == 0) _fastSince = now;
+                else if (now - _fastSince >= DriveOffMs) _dismissed = true;
             }
-            if (blocked || _shown) return false;
-            int last;
-            _shown = true;
-            if (_lastShown.TryGetValue(vehicle, out last) && now - last < RepeatMs && now >= last) return false;
-            if (_lastShown.Count > 40) _lastShown.Clear();
-            _lastShown[vehicle] = now;
-            _showUntil = now + ShowMs;
-            return true;
+            else _fastSince = 0;
+            return !_dismissed;
         }
 
-        public void Stop() { _showUntil = 0; _shown = true; }
+        public void Stop() { _dismissed = true; }
     }
 
     public static class WorkRules
@@ -71,8 +62,8 @@ namespace JobsAndGigs.Rules
 
         public static double Clamp100(double v) { return double.IsNaN(v) || v < 0 ? 0 : (v > 100 ? 100 : v); }
 
-        /// <summary>Patient condition lost per second: a normal drive costs about 45, so a slow one can lose them.</summary>
-        public static double PatientLossPerSecond(double estimatedSeconds) { return 45.0 / Math.Max(60.0, estimatedSeconds); }
+        /// <summary>Patient condition lost per second: an on-time drive costs about 18, so a slow one can still lose them.</summary>
+        public static double PatientLossPerSecond(double estimatedSeconds) { return 18.0 / Math.Max(90.0, estimatedSeconds); }
 
         /// <summary>Flames at the scene: 3 when the call comes in, one more every 25 s, 8 at most.</summary>
         public static int FlamesOnArrival(double secondsSinceCall)
@@ -117,6 +108,9 @@ namespace JobsAndGigs.Rules
         }
 
         /// <summary>Picks a chain of stops, each within [min, max] metres of the one before. Fewer than count if the area runs out.</summary>
+        /// <summary>The first stop of a route is at least this far from the player when one can be found.</summary>
+        public const float FirstStopMin = 100f;
+
         public static List<Stop> PickRoute(StopDb db, StopPicker picker, StopType[] types, float x, float y, int count,
             float firstMax, float min, float max, int hour, Random rng, Func<int, Stop, bool> fits = null, bool anywhere = false)
         {
@@ -126,11 +120,18 @@ namespace JobsAndGigs.Rules
                 Stop next = null;
                 int at = i;
                 int start = rng.Next(types.Length);
-                for (int t = 0; t < types.Length && next == null; t++)
+                // The first stop is never right beside the player (Rockstar's calls start 100 m or more away);
+                // only when nothing else is in range does a closer one do.
+                float firstMin = Math.Min(min, 150f);
+                for (int pass = i == 0 && firstMin < FirstStopMin ? 0 : 1; pass < 2 && next == null; pass++)
                 {
-                    Stop s = picker.Pick(db, types[(start + t) % types.Length], x, y, i == 0 ? Math.Min(min, 150f) : min, i == 0 ? firstMax : max, hour, null, false, rng,
-                        c => !route.Contains(c) && (fits == null || fits(at, c)), anywhere);
-                    if (s != null) next = s;
+                    float lo = i == 0 ? (pass == 0 ? Math.Min(FirstStopMin, firstMax * 0.5f) : firstMin) : min;
+                    for (int t = 0; t < types.Length && next == null; t++)
+                    {
+                        Stop s = picker.Pick(db, types[(start + t) % types.Length], x, y, lo, i == 0 ? firstMax : max, hour, null, false, rng,
+                            c => !route.Contains(c) && (fits == null || fits(at, c)), anywhere);
+                        if (s != null) next = s;
+                    }
                 }
                 if (next == null) break;
                 route.Add(next);

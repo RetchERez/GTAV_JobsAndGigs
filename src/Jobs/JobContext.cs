@@ -25,6 +25,13 @@ namespace JobsAndGigs.Jobs
         public Func<bool> JobBarsEnabled;
         public Func<int> GetCleanStreak;
 
+        /// <summary>The call is on hold until the police are lost (JobRunner's clock is stopped); jobs pause their own lateness clocks too.
+        /// Kept current by JobRunner every tick.</summary>
+        public bool HeldByWanted { get; internal set; }
+
+        /// <summary>The player is out of the work vehicle on a leg and is being asked to get back in. Kept current by JobRunner every tick.</summary>
+        public bool AwayFromVehicle { get; internal set; }
+
         public static bool IsRainingNow()
         {
             GTA.Weather w = GTA.World.Weather;

@@ -46,16 +46,26 @@ namespace JobsAndGigs.Core
         public static void Load(string dir, string code, Action<string> log)
         {
             _log = log ?? (s => { });
-            _en = Read(Path.Combine(dir, "en.json"));
-            if (_en.Count == 0)
+            // The English built into the DLL is the base, and lang\en.json goes on top of it: an older or damaged file
+            // can then never leave a line showing as its key.
+            var en = ReadBuiltIn();
+            string enPath = Path.Combine(dir, "en.json");
+            if (!File.Exists(enPath)) _log("Language: lang\\en.json not found, using built-in English (" + en.Count + " lines)");
+            else
             {
-                _en = ReadBuiltIn();
-                _log("Language: lang\\en.json not found, using built-in English (" + _en.Count + " lines)");
+                try { foreach (var kv in Read(enPath)) en[kv.Key] = kv.Value; }
+                catch (Exception ex) { _log("Language: lang\\en.json could not be read (" + ex.Message + "), using built-in English"); }
             }
+            _en = en;
 #if DEVTOOLS
             foreach (var kv in ReadBuiltIn("JobsAndGigs.dev.json")) _en[kv.Key] = kv.Value; // the test tools' own lines
 #endif
-            _cur = code == "en" || code == "qps" ? new Dictionary<string, string>() : Read(Path.Combine(dir, code + ".json"));
+            try { _cur = code == "en" || code == "qps" ? new Dictionary<string, string>() : Read(Path.Combine(dir, code + ".json")); }
+            catch (Exception ex)
+            {
+                _log("Language: lang\\" + code + ".json could not be read (" + ex.Message + "), using English");
+                _cur = new Dictionary<string, string>();
+            }
             Current = code;
             _missing.Clear();
             int count = code == "en" ? _en.Count : _cur.Count;

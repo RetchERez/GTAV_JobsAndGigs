@@ -11,9 +11,10 @@ using JobsAndGigs.World;
 
 namespace JobsAndGigs.Jobs
 {
-    public sealed class ParamedicJob : WorkJob
+    public sealed class ParamedicJob : WorkJob, ISafetyTimeout
     {
         private const int TreatMs = 4000, BoardMs = 30000;
+        private const int SceneMs = 600000; // a backstop only: the first one goes on, the second hands the call over
         private const string Limp = "move_injured_generic";
         private static readonly string[] Models = { "a_m_y_hipster_01", "a_f_y_hipster_01", "a_m_m_business_01", "a_m_m_soucent_01", "a_f_y_soucent_01", "a_m_m_farmer_01" };
 
@@ -45,6 +46,10 @@ namespace JobsAndGigs.Jobs
         private Vehicle _wreck;
         private bool _wreckDone, _lying, _pumping;
         private int _riseAt;
+        private int _backstops;
+        private bool _sceneAgain; // the scene's backstop ran out once and the scene goes on: keep the step timing
+        // Built once per call, so nothing is formatted every frame.
+        private readonly string _objGo, _objBag, _objTreat, _objBoard, _objHospital, _helpGetOut, _promptTreat, _helpCloser, _helpFull;
 
         /// <summary>The scene the Final Test wants next, or -1.</summary>
 #if DEVTOOLS
@@ -84,36 +89,60 @@ namespace JobsAndGigs.Jobs
             if (_critical) Worth = WorkRules.HardCallWorth;
             Estimate = Payout(ctx, 0.7, false, PayRules.RouteMiles(0, scene.Distance2D(hospital.X, hospital.Y))).Total;
             OfferSummary = Lang.C(_critical ? "paramedic.offer.critical" : _what == WorkRules.Scene.Crash ? "paramedic.offer.crash" : "paramedic.offer", "area", Area(scene), "est", Money(Estimate)) + " (" + Lang.Miles(PayRules.RouteMiles(0, scene.Distance2D(hospital.X, hospital.Y))) + ")";
+            _objGo = Lang.C("paramedic.obj.go");
+            _objBag = Lang.C("paramedic.obj.bag");
+            _objTreat = Lang.C("paramedic.obj.treat");
+            _objBoard = Lang.C("paramedic.obj.board");
+            _objHospital = Lang.C("paramedic.obj.hospital");
+            _helpGetOut = Lang.C("work.getOut");
+            _promptTreat = Lang.C(_critical ? "paramedic.prompt.cpr" : "paramedic.prompt.treat");
+            _helpCloser = Lang.C("paramedic.closer");
+            _helpFull = Lang.C("work.full");
         }
+
+        /// <summary>The scene's timer is a backstop only: no "Hurry up".</summary>
+        public bool IsSafetyNet(JobState s) { return s == JobState.AtPickup; }
 
         public override int OnEnterState(JobState state, JobContext ctx)
         {
             if (state == JobState.ToPickup)
             {
                 Target = _spot;
-                ctx.Blips.SetStop(_spot, Lang.T("paramedic.blip"), BlipColor.Yellow);
+                ctx.Blips.SetStop(_spot, Lang.T("paramedic.blip"), BlipColor.Blue); // a person to collect: blue, with the route
             }
             else if (state == JobState.AtPickup)
             {
+                // The backstop ran out once and the scene goes on: nothing is reset, the player carries on where they were.
+                if (_sceneAgain) { _sceneAgain = false; return SceneMs; }
                 if (_step == Step.Treat && !_bag.Active) _step = Step.Bag;
                 _stepAt = Game.GameTime;
-                if (_step == Step.Bag) ctx.Blips.MoveStop(RearOf(Veh), Lang.T("work.blip.vehicle"), BlipColor.Yellow);
-                return 180000;
+                if (_step == Step.Bag) ctx.Blips.MoveStop(RearOf(Veh), Lang.T("work.blip.vehicle"), BlipColor.Blue);
+                return SceneMs; // a backstop only: the scene itself has no clock (see OnTimeout)
             }
             else if (state == JobState.ToDropoff)
             {
                 StartLeg(ctx, _door, Places.Name(_hospital));
                 _startDist = Veh.Position.DistanceTo(_door);
                 ctx.Bars.ConfigureProgressAndMoney(Lang.T("bar.paramedic"), Lang.T("bar.pay"));
-                Help.Show(Lang.C("paramedic.drive"), 5000, true);
+                // The objective line below says it; the drive needs no extra tip.
             }
             return 0;
         }
 
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
-            if (state == JobState.AtPickup) return JobState.Interrupted;
-            return JobState.Idle;
+            // Like GTA IV, only getting there is timed: the scene has no clock, so the first backstop just starts it again.
+            // Leaving (over 120 m) goes back to driving, and a patient who can't get in gives up on their own.
+            // A scene left for a second backstop ends the call (the runner says it was cut short).
+            if (state != JobState.AtPickup) return JobState.Idle;
+            if (++_backstops < 2)
+            {
+                _sceneAgain = true;
+                Log.Write("Paramedic: still at the scene after " + (SceneMs / 60000) + " minutes, the scene goes on");
+                return JobState.AtPickup;
+            }
+            Log.Write("Paramedic: still at the scene after a second backstop, the call ends");
+            return JobState.Interrupted;
         }
 
         public override JobState OnTickState(JobState state, JobContext ctx, double dt)
@@ -122,20 +151,15 @@ namespace JobsAndGigs.Jobs
             if (VehLost) return JobState.Interrupted;
             if (_patient != null)
             {
-                if (!_patient.Exists()) { Log.Write("Paramedic: the patient is gone"); return JobState.Interrupted; }
-                if (_patient.IsDead || _patient.Health < _health - 5)
+                if (!_patient.Exists()) { Log.Write("Paramedic: the patient is gone"); Feed("work.calledOff"); return JobState.Interrupted; }
+                // The patient can't be hurt by anything else (see Protect), so only the player can fail the call this way.
+                if (state != JobState.ToDropoff && PlayerHurt(player)) { HurtSomeone = true; return JobState.Failed; }
+                if (_patient.IsDead)
                 {
-                    // Hurt in a crash during the drive counts as losing the patient; at the scene it is the player's doing.
-                    if (state == JobState.ToDropoff && !_patient.IsDead) _health = _patient.Health;
-                    else if (state == JobState.ToDropoff) return LosePatient();
-                    else if (HurtByPlayer(_patient)) { HurtSomeone = true; return JobState.Failed; }
-                    else if (_patient.IsDead)
-                    {
-                        Log.Write("Paramedic: the patient died at the scene, cause " + Function.Call<int>(Hash.GET_PED_CAUSE_OF_DEATH, _patient));
-                        return JobState.Interrupted;
-                    }
-                    else _health = _patient.Health;
+                    Log.Write("Paramedic: the patient died, cause " + Function.Call<int>(Hash.GET_PED_CAUSE_OF_DEATH, _patient));
+                    return LosePatient();
                 }
+                if (_patient.Health < _health) _patient.Health = _health; // a knock from the traffic doesn't hurt them further
             }
             if (state == JobState.ToPickup) return ToScene(player, ctx, dt);
             if (state == JobState.AtPickup) return AtScene(player, ctx);
@@ -144,23 +168,43 @@ namespace JobsAndGigs.Jobs
 
         public override string FailKey { get { return _lost ? "paramedic.lost" : base.FailKey; } }
 
+        /// <summary>The patient died, or their condition ran out, without the player hurting them: the call ends with no rating hit.</summary>
         private JobState LosePatient()
         {
             _lost = true;
-            HurtSomeone = true; // 1 star
-            return JobState.Failed;
+            Feed("paramedic.lost");
+            return JobState.Interrupted;
+        }
+
+        /// <summary>From the moment they are there until the call ends, nothing at the scene or on the road can kill them.</summary>
+        private void Protect()
+        {
+            _patient.IsInvincible = true;
+            Function.Call(Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY, _patient);
+        }
+
+        /// <summary>The player shot or struck the patient, or hit them with the ambulance at speed. A slow nudge while parking doesn't count.</summary>
+        private bool PlayerHurt(Ped player)
+        {
+            bool byPed = Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, _patient, player, true);
+            bool byVeh = Veh != null && Veh.Exists() && Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, _patient, Veh, true);
+            if (!byPed && !byVeh) return false;
+            Function.Call(Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY, _patient);
+            if (byPed && !player.IsInVehicle()) return true;
+            return Veh != null && Veh.Exists() && Veh.Speed > 4f || player.IsInVehicle() && player.CurrentVehicle != null && player.CurrentVehicle.Speed > 4f;
         }
 
         private JobState ToScene(Ped player, JobContext ctx, double dt)
         {
-            _secondsToScene += dt;
+            if (!ctx.HeldByWanted) _secondsToScene += dt; // the police hold the job: the patient's clock waits
+            if (player.IsInVehicle(Veh) && Game.Player.WantedLevel == 0) Objective.Show(_objGo); // the runner's own line ("Get back in", "Lose the cops") wins while out of the vehicle or wanted
             float d = SpotResolver.HorizontalDistance(player.Position, _spot);
             if (!_spawnAsked && SpotResolver.Near(_spot, d))
             {
                 _spawnAsked = true;
                 _spot = Roads.WaitingSpot(_spot); // beside the road, so the ambulance can get close
                 Target = _spot;
-                ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Yellow);
+                ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Blue);
                 _pedReq.Begin(Models[ctx.Rng.Next(Models.Length)]);
                 Function.Call(Hash.REQUEST_CLIP_SET, Limp);
                 if (_what == WorkRules.Scene.Crash) _carReq.Begin(Wrecks[ctx.Rng.Next(Wrecks.Length)]);
@@ -181,9 +225,10 @@ namespace JobsAndGigs.Jobs
                     return JobState.ToPickup;
                 }
                 if (st == LoadStatus.Ready) _patient = CreatePed(_pedReq, _spot, _scene.Heading, ctx, ctx.Registry.PassengersGroup);
-                if (_patient == null) return JobState.Interrupted;
+                if (_patient == null) { Feed("work.calledOff"); return JobState.Interrupted; }
                 if (_what == WorkRules.Scene.Crash) Function.Call(Hash.APPLY_PED_DAMAGE_PACK, _patient, "BigHitByVehicle", 0f, 1f);
                 _health = _patient.Health;
+                Protect();
                 Pose();
             }
             return _patient != null && d <= 30f && Veh.Speed < 1f ? JobState.AtPickup : JobState.ToPickup;
@@ -240,7 +285,7 @@ namespace JobsAndGigs.Jobs
             }
             Function.Call(Hash.SET_VEHICLE_DOOR_OPEN, _wreck, off.X < 0f ? 1 : 0, false, true);
             Target = _spot;
-            ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Yellow);
+            ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Blue);
         }
 
         /// <summary>How the patient waits: slumped on the ground, flat on the back, or writhing beside the wreck.</summary>
@@ -318,20 +363,25 @@ namespace JobsAndGigs.Jobs
                 if (_step == Step.Board) { _stepAt = 0; _retried = false; }
                 else Pose();
                 Target = to;
-                if (_step != Step.Bag) ctx.Blips.MoveStop(to, Lang.T("paramedic.blip"), BlipColor.Yellow);
+                if (_step != Step.Bag) ctx.Blips.MoveStop(to, Lang.T("paramedic.blip"), BlipColor.Blue);
             }
+            if (Game.Player.WantedLevel == 0) Objective.Show(_step == Step.Bag ? _objBag : _step == Step.Treat ? _objTreat : _objBoard);
             if (_step == Step.Bag)
             {
                 if (SpotResolver.HorizontalDistance(player.Position, _spot) > 120f) return JobState.ToPickup;
                 if (player.IsInVehicle())
                 {
-                    if (player.IsInVehicle(Veh) && Veh.Speed < 1f) Help.ShowThisFrame(Lang.C("work.getOut"));
+                    if (player.IsInVehicle(Veh) && Veh.Speed < 1f) Help.ShowThisFrame(_helpGetOut);
                     return JobState.AtPickup;
                 }
-                if (!SpotResolver.WithinTrigger(player.Position, RearOf(Veh), 2.4f, 3f) || !Tap("paramedic.prompt.bag")) return JobState.AtPickup;
+                if (!SpotResolver.WithinTrigger(player.Position, RearOf(Veh), 2.4f, 3f))
+                {
+                    return JobState.AtPickup;
+                }
+                if (!Tap("paramedic.prompt.bag")) return JobState.AtPickup;
                 RearDoors(true);
                 _bag.Begin("prop_med_bag_01b", false);
-                ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Yellow);
+                ctx.Blips.MoveStop(_spot, Lang.T("paramedic.blip"), BlipColor.Blue);
                 _step = Step.Treat;
                 return JobState.AtPickup;
             }
@@ -346,7 +396,7 @@ namespace JobsAndGigs.Jobs
                     if (SpotResolver.HorizontalDistance(player.Position, _spot) > 120f) return JobState.ToPickup;
                     return JobState.AtPickup;
                 }
-                Help.ShowThisFrame(Lang.C(_critical ? "paramedic.prompt.cpr" : "paramedic.prompt.treat"));
+                Help.ShowThisFrame(_promptTreat);
                 Kneel(player, held);
                 _treatedMs = held && tick < 250 ? _treatedMs + tick : _treatedMs;
                 if (_pumping) Function.Call(Hash.SET_ENTITY_NO_COLLISION_ENTITY, _patient, player, true);
@@ -355,7 +405,8 @@ namespace JobsAndGigs.Jobs
                 Kneel(player, false);
                 _bag.End(player, ctx.Registry, null);
                 Help.Clear();
-                Condition = WorkRules.Clamp100(100 - _secondsToScene / 12.0); // reaching them quickly starts the trip higher
+                // Arriving in about the time a 30 mph drive takes keeps them at 100; every 6 s later costs a point.
+                Condition = WorkRules.Clamp100(100 - Math.Max(0, _secondsToScene - Math.Max(60.0, ctx.Blips.RouteMiles * 120.0)) / 6.0);
                 Function.Call(Hash.CLEAR_PED_TASKS, _patient);
                 if (_lying)
                 {
@@ -375,10 +426,10 @@ namespace JobsAndGigs.Jobs
             }
 
             if (now < _riseAt) return JobState.AtPickup;
-            if (_patient.IsInVehicle(Veh)) { _patient.IsInvincible = false; _health = _patient.Health; RearDoors(false); return JobState.ToDropoff; }
+            if (_patient.IsInVehicle(Veh)) { _health = _patient.Health; RearDoors(false); return JobState.ToDropoff; }
             if (_patient.Position.DistanceTo(Veh.Position) > (_stepAt == 0 ? 18f : 35f))
             {
-                Help.ShowThisFrame(Lang.C("paramedic.closer"));
+                Help.ShowThisFrame(_helpCloser);
                 _stepAt = 0;
                 return JobState.AtPickup;
             }
@@ -390,14 +441,13 @@ namespace JobsAndGigs.Jobs
                 if (!seat.HasValue)
                 {
                     if (second) return CantBoard(ctx);
-                    Help.ShowThisFrame(Lang.C("work.full")); // bodyguards took every seat; the patient waits until one is free
+                    Help.ShowThisFrame(_helpFull); // bodyguards took every seat; the patient waits until one is free
                     return JobState.AtPickup;
                 }
                 _retried = second;
                 _seat = seat.Value;
                 _stepAt = now;
                 Board(_patient, Veh, _seat);
-                Help.Show(Lang.C("paramedic.waitBoard"), 4000, false);
             }
             return JobState.AtPickup;
         }
@@ -450,7 +500,8 @@ namespace JobsAndGigs.Jobs
 
         private JobState ToHospital(Ped player, JobContext ctx, double dt)
         {
-            _lossPerSecond = WorkRules.PatientLossPerSecond(DriveSeconds(ctx.Blips.RouteMiles)) * (_critical ? 1.3 : 1.0);
+            // Timed for about 30 mph (2 minutes a mile); an on-time drive costs 15-20 points, a critical patient a quarter more.
+            _lossPerSecond = WorkRules.PatientLossPerSecond(Math.Max(90.0, ctx.Blips.RouteMiles * 120.0)) * (_critical ? 1.25 : 1.0);
             Condition = WorkRules.Clamp100(Condition - _lossPerSecond * dt);
             double damage;
             bool brake;
@@ -463,6 +514,11 @@ namespace JobsAndGigs.Jobs
             }
             ctx.Bars.UpdateProgressAndMoney((float)Condition, Estimate);
             if (Condition <= 0) return LosePatient();
+            if (player.IsInVehicle(Veh) && Game.Player.WantedLevel == 0) // the runner's own line ("Get back in", "Lose the cops") wins while out of the vehicle or wanted
+            {
+                Objective.Show(_objHospital);
+                if (_resolved) Corona.Draw(_door, CoronaKind.Destination, 3.5f); // the drop-off bay, marked the way Rockstar marks drop-offs
+            }
 
             float d = SpotResolver.HorizontalDistance(Veh.Position, _door);
             if (!_resolved && SpotResolver.Near(_door, d))

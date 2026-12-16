@@ -28,12 +28,14 @@ namespace JobsAndGigs.Jobs
         private const int ThrowMs = 550;
         private readonly AnimRequest _anim = new AnimRequest();
         private Prop _bag;
-        private int _legFor = -1, _step, _stepAt;
+        private int _legFor = -1, _step, _stepAt, _doorsAt; // _doorsAt: when the back doors were opened to take or put something, 0 = shut
         private Vector3 _spot, _blipAt;
         private bool _resolved;
         private readonly Stranded _stranded = new Stranded();
         private double _elapsed;
         private readonly double _estimated;
+        private readonly JobGuide _guide = new JobGuide();
+        private const float DoorRing = 1.25f; // the yellow corona at a parcel's door
 
         public static WorkJob Courier(Vehicle veh, JobContext ctx)
         {
@@ -122,6 +124,7 @@ namespace JobsAndGigs.Jobs
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
             if (state != JobState.ToDropoff && state != JobState.AtDropoff) return JobState.Idle;
+            if (Index >= Pays) return JobState.Interrupted; // never drove back: paid for what was collected, not the whole round
             if (Index < Pays) Feed("work.stopSkipped");
             return Next(ctx);
         }
@@ -130,6 +133,7 @@ namespace JobsAndGigs.Jobs
         {
             Hands.End(Game.Player.Character, ctx.Registry, null);
             DropBag(ctx);
+            ShutDoors();
             Index++;
             if (Index == Pays && Done == 0) return JobState.Interrupted; // nothing collected, so no trip back
             if (Index < Route.Count) return JobState.ToDropoff;
@@ -141,7 +145,7 @@ namespace JobsAndGigs.Jobs
             Ped ped = Game.Player.Character;
             if (state == JobState.ToPickup) return JobState.ToDropoff;
             if (VehLost) return JobState.Interrupted;
-            _elapsed += dt;
+            if (!ctx.HeldByWanted) _elapsed += dt; // the police hold the job: the round's clock waits
 
             double damage;
             bool brake;
@@ -161,7 +165,8 @@ namespace JobsAndGigs.Jobs
         {
             float d = SpotResolver.HorizontalDistance(ped.Position, _spot);
             bool toYard = KindOf(Index) == Kinds.DriveTo;
-            if (!_resolved && SpotResolver.Near(_spot, d))
+            // Bags are put out before the truck comes into view, so they never appear in front of the player.
+            if (!_resolved && SpotResolver.Near(_spot, d, Kind == DutyJob.Garbage && !toYard ? 150f : 85f))
             {
                 _resolved = true;
                 Vector3 s = toYard ? SpotResolver.ResolveGroundSpot(_spot) : SpotResolver.ResolveFootSpot(_spot);
@@ -176,6 +181,8 @@ namespace JobsAndGigs.Jobs
                 _bagReq.ReleaseModel();
                 if (_bag != null && _bag.Exists()) ctx.Registry.TrackProp(_bag);
             }
+            Guide(toYard ? "garbage.obj.depot" : Kind == DutyJob.Garbage ? "garbage.obj.drive" : "courier.obj.drive", JobGuide.RunnerTalking(Veh));
+            if (_resolved && Kind == DutyJob.Courier) JobGuide.Ring(_spot, CoronaKind.Destination, DoorRing, JobGuide.RunnerTalking(Veh));
             if (toYard)
             {
                 if (!_resolved || d > ParkReach || !ped.IsInVehicle(Veh) || Veh.Speed > 2f) return JobState.ToDropoff;
@@ -187,6 +194,7 @@ namespace JobsAndGigs.Jobs
 
         private JobState AtStop(Ped ped, JobContext ctx)
         {
+            if (_doorsAt != 0 && Game.GameTime - _doorsAt >= 1400) ShutDoors(); // taken out or put in: the doors go shut behind it
             if (_step == 2 && Hands.Active && Game.GameTime - _stepAt >= ThrowMs) Hands.End(ped, ctx.Registry, null); // the bag leaves the hand
             if (_step == 2)
                 return Game.GameTime - _stepAt >= 1300 ? Finish(ctx) : JobState.AtDropoff;
@@ -194,10 +202,12 @@ namespace JobsAndGigs.Jobs
             if (ped.IsInVehicle())
             {
                 DoorInReach(ctx);
+                ShutDoors();
                 if (Hands.Active) { Hands.End(ped, ctx.Registry, null); _step = 0; }
                 if (SpotResolver.HorizontalDistance(ped.Position, _spot) > 70f) return JobState.ToDropoff;
                 if (_blipAt != _spot) { _blipAt = _spot; MoveLeg(ctx, _spot, Places.Name(Route[Index])); } // parking closer
-                if (ped.IsInVehicle(Veh) && Veh.Speed < 1f) Help.ShowThisFrame(Lang.C("work.getOut"));
+                if (ped.IsInVehicle(Veh) && Veh.Speed < 1f) Guide("work.getOut", Game.Player.WantedLevel > 0);
+                if (Kind == DutyJob.Courier) JobGuide.Ring(_spot, CoronaKind.Destination, DoorRing, Game.Player.WantedLevel > 0);
                 return JobState.AtDropoff;
             }
 
@@ -205,6 +215,13 @@ namespace JobsAndGigs.Jobs
             bool goVan = fromVan == (_step == 0);       // the half of the job that happens behind the vehicle
             if (!goVan) DoorInReach(ctx);
             Vector3 goal = goVan ? RearOf(Veh) : _spot;
+            bool wanted = Game.Player.WantedLevel > 0;
+            if (Kind == DutyJob.Courier)
+            {
+                Guide(_step == 0 ? "courier.obj.take" : "courier.obj.leave", wanted);
+                if (!goVan) JobGuide.Ring(_spot, CoronaKind.Destination, DoorRing, wanted);
+            }
+            else if (Kind == DutyJob.Garbage) Guide(_step == 0 ? "garbage.obj.take" : "garbage.obj.throw", wanted);
             if (goal.DistanceTo(_blipAt) > 2f)
             {
                 _blipAt = goal;
@@ -218,6 +235,7 @@ namespace JobsAndGigs.Jobs
             if (_step == 0)
             {
                 if (goVan) OpenRear(true);
+                if (goVan && Kind != DutyJob.Garbage) _doorsAt = Game.GameTime;
                 if (_bag != null && _bag.Exists()) { Hands.Adopt(_bag, ped); _bag = null; }
                 else Hands.Begin(_prop, _twoHands);
                 Trash(ped, "pickup");
@@ -232,11 +250,17 @@ namespace JobsAndGigs.Jobs
                     Trash(ped, "throw_b");
                 }
                 else Hands.End(ped, ctx.Registry, goVan || Kind == DutyJob.CashTransit ? (Vector3?)null : goal); // the bank keeps the case
-                if (Kind != DutyJob.Garbage) OpenRear(false);
+                if (Kind != DutyJob.Garbage && goVan) { OpenRear(true); _doorsAt = Game.GameTime; } // shut again a moment later, never from the far end of the street
                 _step = 2;
                 _stepAt = Game.GameTime;
             }
             return JobState.AtDropoff;
+        }
+
+        /// <summary>Courier and Garbage only: Cash Transit (CashJob) has its own lines.</summary>
+        private void Guide(string key, bool quiet)
+        {
+            if (Kind == DutyJob.Courier || Kind == DutyJob.Garbage) _guide.Show(key, quiet);
         }
 
         /// <summary>The safety net: a door on a roof or a ledge comes down to the roadside.</summary>
@@ -262,6 +286,13 @@ namespace JobsAndGigs.Jobs
                 if (open) Function.Call(Hash.SET_VEHICLE_DOOR_OPEN, Veh, door, false, false);
                 else Function.Call(Hash.SET_VEHICLE_DOOR_SHUT, Veh, door, false);
             }
+        }
+
+        private void ShutDoors()
+        {
+            if (_doorsAt == 0) return;
+            _doorsAt = 0;
+            if (!VehLost) OpenRear(false);
         }
 
         private JobState Finish(JobContext ctx)
@@ -305,6 +336,7 @@ namespace JobsAndGigs.Jobs
         {
             Hands.End(Game.Player.Character, ctx.Registry, null);
             DropBag(ctx);
+            ShutDoors();
             _anim.Cancel();
         }
     }

@@ -10,7 +10,8 @@ namespace JobsAndGigs.UI
     public enum Tip
     {
         Jobs = 1,
-        Cab = 2
+        Cab = 2,
+        Keys = 4 // no phone contact: the keys that open Jobs
     }
 
     public static class Tips
@@ -19,6 +20,7 @@ namespace JobsAndGigs.UI
 
         public static Func<CharacterSave> Save;
         public static Func<bool> Enabled = () => true;
+        public static Func<string> KeysText;
 
         private static readonly Queue<string> _queue = new Queue<string>();
         private static int _busyUntil;
@@ -29,6 +31,7 @@ namespace JobsAndGigs.UI
             {
                 case Tip.Jobs: return Lang.T("ui.tips.jobs");
                 case Tip.Cab: return Lang.T("ui.tips.cab");
+                case Tip.Keys: return KeysText != null ? KeysText() : Lang.T("ui.tips.jobs");
                 default: return "";
             }
         }

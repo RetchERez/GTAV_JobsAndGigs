@@ -3,12 +3,14 @@
 //   Delivery: FOOD (progress, colour shifts) + TIP ($)
 //   Taxi:     FARE ($) + TIP ($)
 //   Trucking: CARGO (progress, colour shifts) + PAY ($)
+//   Any job: TIME (SetTime), white, red under 60 s, Rockstar's TIMER beeps near the end of a real countdown
 // Refreshes at most 4 times/second; hidden when paused, phone open, menu open, HUD hidden, or JobBars=false.
 using System;
 using System.Drawing;
 using System.Globalization;
 using GTA;
 using GTA.Native;
+using JobsAndGigs.Rules;
 using LemonUI.TimerBars;
 
 namespace JobsAndGigs.UI
@@ -25,6 +27,10 @@ namespace JobsAndGigs.UI
         private readonly TimerBarProgress _progressBar = new TimerBarProgress("STATUS");
         private readonly TimerBar _textBar1 = new TimerBar("FARE", "$0");
         private readonly TimerBar _textBar2 = new TimerBar("TIP", "$0");
+        private readonly TimerBar _timeBar = new TimerBar("TIME", "0:00");
+
+        private bool _timeShown, _wasVisible;
+        private int _timeSecs = -1, _beepSlot = -1;
 
         private bool _active;
         private bool _useProgressMode;
@@ -50,6 +56,7 @@ namespace JobsAndGigs.UI
             _textBar2.Info = "$0";
             _collection.Add(_progressBar);
             _collection.Add(_textBar2);
+            if (_timeShown) _collection.Add(_timeBar);
             _useProgressMode = true;
             _active = true;
             _lastRefreshAt = 0;
@@ -64,6 +71,7 @@ namespace JobsAndGigs.UI
             _textBar2.Info = "$0";
             _collection.Add(_textBar1);
             _collection.Add(_textBar2);
+            if (_timeShown) _collection.Add(_timeBar);
             _useProgressMode = false;
             _active = true;
             _lastRefreshAt = 0;
@@ -105,10 +113,47 @@ namespace JobsAndGigs.UI
             _textBar2.Info = "$" + Math.Max(0, dollars2).ToString("N0", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>A time row, set every tick. countdown = a real limit that runs out: then it turns red under 60 s and beeps
+        /// each second from 11 s to 5 s, then every half second (Rockstar's TIMER sound). Elapsed-time rows stay white and quiet.</summary>
+        public void SetTime(string label, int msLeft, bool countdown = true)
+        {
+            if (!_timeShown)
+            {
+                _timeShown = true;
+                _timeSecs = -1;
+                _beepSlot = -1;
+                _collection.Add(_timeBar);
+            }
+            if (label != null && _timeBar.Title != label) _timeBar.Title = label;
+            _active = true;
+            int secs = TimerRules.ShownSeconds(msLeft);
+            if (secs != _timeSecs)
+            {
+                _timeSecs = secs;
+                _timeBar.Info = TimerRules.Format(secs); // a new string once a second, not every tick
+                _timeBar.Color = countdown && TimerRules.IsRed(msLeft) ? ColorBad : ColorPlain;
+            }
+            if (!countdown) return;
+            int slot = TimerRules.BeepSlot(msLeft);
+            if (slot == _beepSlot) return;
+            _beepSlot = slot;
+            if (slot != -1 && _wasVisible) Sounds.PlayRaw("TIMER", "HUD_FRONTEND_DEFAULT_SOUNDSET");
+        }
+
+        /// <summary>Takes the time row away; the other rows stay.</summary>
+        public void HideTime()
+        {
+            if (!_timeShown) return;
+            _timeShown = false;
+            _collection.Remove(_timeBar);
+        }
+
         public void Hide()
         {
             _active = false;
             _collection.Visible = false;
+            _wasVisible = false;
+            if (_timeShown) { _timeShown = false; _collection.Remove(_timeBar); }
         }
 
         /// <summary>Draws bars every frame when active, enabled, gate open, and no phone/menu/pause overlay is up.</summary>
@@ -117,9 +162,11 @@ namespace JobsAndGigs.UI
             if (!_active || !settingEnabled || !gateOpen || menuOpen || Buttons.MenuOpen || ShouldHideForGameUi())
             {
                 _collection.Visible = false;
+                _wasVisible = false;
                 return;
             }
             _collection.Visible = true;
+            _wasVisible = true;
             _collection.Process();
         }
 

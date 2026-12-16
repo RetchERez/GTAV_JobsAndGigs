@@ -101,7 +101,7 @@ namespace JobsAndGigs.World
             return Roads.Kerb(near, out spot, out heading) && SpotResolver.HorizontalDistance(spot, avoid) >= avoidRange && !Occupied(spot, room);
         }
 
-        private static bool Occupied(Vector3 p, float range)
+        public static bool Occupied(Vector3 p, float range)
         {
             return Function.Call<bool>(Hash.IS_POSITION_OCCUPIED, p.X, p.Y, p.Z, range, false, true, true, false, false, 0, false);
         }

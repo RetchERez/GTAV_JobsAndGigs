@@ -30,11 +30,14 @@ namespace JobsAndGigs.Jobs
         private Vector3 _depotReturnPos;
         private int _returnCheckAt;
 
-        // Vehicle jobs: calls only come while driving the job's vehicle; 60 s out of it ends the shift.
-        private const int LeftVehicleMs = 60000;
-        private int _outOfVehicleMs;
-        private bool _firstCall = true;
+        // Vehicle jobs: calls only come while driving the job's vehicle. Out of it, a warning and a blip on it after 1 minute,
+        // and the shift ends after 3. Every call is taken straight away, like the game's own emergency jobs.
+        private const int LeftVehicleWarnMs = 60000, LeftVehicleMs = 180000, TaxiHintMs = 120000;
+        private int _outOfVehicleMs, _taxiNoCarMs;
+        private bool _firstCall = true, _leftWarned;
         private int _noWorkNearby;
+        private Vehicle _workVeh;   // kept by the game while the shift lasts, so it isn't cleaned up while the player works on foot
+        private Blip _workBlip;
 
         public DutyDispatcher(JobContext ctx, JobRunner runner)
         {
@@ -47,12 +50,32 @@ namespace JobsAndGigs.Jobs
             _lastDuty = duty;
             _firstCall = true;
             _noWorkNearby = 0;
-            _outOfVehicleMs = 0;
+            _outOfVehicleMs = _taxiNoCarMs = 0;
+            _leftWarned = false;
+            ReleaseWorkVehicle();
             _nextOfferRemainingMs = 0;
             _offerScheduled = false;
             _hasLastTick = false;
             _hails.Reset();
             _runner.OfferTracker.Reset();
+        }
+
+        private void ReleaseWorkVehicle()
+        {
+            if (_workBlip != null) { if (_workBlip.Exists()) _workBlip.Delete(); _workBlip = null; }
+            if (_workVeh != null && _workVeh.Exists()) _workVeh.IsPersistent = false;
+            _workVeh = null;
+        }
+
+        /// <summary>Rideshare without a car that can take passengers would otherwise stay silent: say so now and then.</summary>
+        private bool TaxiCarMissing(int stepMs)
+        {
+            Vehicle car;
+            if (VehicleCheck.ForRideshare(Game.Player.Character, out car) == VehicleVerdict.Ok) { _taxiNoCarMs = 0; return false; }
+            int before = _taxiNoCarMs;
+            _taxiNoCarMs += stepMs;
+            if (before < 10000 && _taxiNoCarMs >= 10000 || before / TaxiHintMs != _taxiNoCarMs / TaxiHintMs) Help.Show(Lang.C("taxi.needCar"), 7000, true);
+            return true;
         }
 
         public void WatchDepotTruckReturn(Vehicle truck, Vector3 depotPos)
@@ -98,6 +121,15 @@ namespace JobsAndGigs.Jobs
 
             Vehicle workVeh = null;
             if (JobTable.IsWork(duty) && !ReadyForCalls(duty, stepMs, out workVeh)) return;
+            if (duty == DutyJob.Taxi && TaxiCarMissing(stepMs)) return;
+
+            // Rockstar holds every call while the player is wanted, and says so once.
+            if (Game.Player.WantedLevel > 0)
+            {
+                if (_hails.HasActiveHail) _hails.Reset();
+                Help.ShowOnce("work.wantedHold", Lang.C("work.wantedHold"), 1);
+                return;
+            }
 
             // Street hails while on Taxi duty.
             if (duty == DutyJob.Taxi && _ctx.StreetHailsEnabled != null && _ctx.StreetHailsEnabled())
@@ -121,13 +153,15 @@ namespace JobsAndGigs.Jobs
             _nextOfferRemainingMs -= stepMs;
             if (_nextOfferRemainingMs > 0) return;
 
+            if (PauseGate.OffersBlocked()) return; // a phone call, a shop menu or a switch: the call comes once it's over
+            if (Shard.Busy) return; // the last job's "done" message plays out first (a new call would cut it short)
             IJob next = workVeh != null ? BuildWork(duty, workVeh, _ctx)
                       : duty == DutyJob.Delivery ? (IJob)TryBuildDeliveryOffer() : TryBuildTaxiOffer();
             if (next != null)
             {
                 _offerScheduled = false;
                 _nextOfferRemainingMs = 0;
-                _runner.Start(next, skipOffer: duty == DutyJob.Vigilante && VigilanteJob.KeepsComing);
+                _runner.Start(next, skipOffer: duty == DutyJob.Vigilante && VigilanteJob.KeepsComing, acceptNow: JobTable.IsWork(duty));
             }
             else
             {
@@ -135,7 +169,9 @@ namespace JobsAndGigs.Jobs
                 _offerScheduled = true;
                 _nextOfferRemainingMs = workVeh != null ? 10000 : 30000;
                 Vector3 me = Game.Player.Character.Position;
-                if ((workVeh != null ? ++_noWorkNearby == 2 : !Metro.City(me.X, me.Y) && ++_noWorkNearby == 1)) Help.Show(Lang.C("work.noneNear"), 7000, true);
+                if (duty == DutyJob.Chauffeur && workVeh != null && !ChauffeurJob.Presentable(workVeh)) return; // a damaged limo has its own message
+                ++_noWorkNearby;
+                if (workVeh != null ? _noWorkNearby % 12 == 2 : !Metro.City(me.X, me.Y) && _noWorkNearby % 4 == 1) { Help.Show(Lang.C("work.noneNear"), 7000, true); Log.Write("Shift: no work nearby hint shown"); }
             }
         }
 
@@ -152,13 +188,32 @@ namespace JobsAndGigs.Jobs
             if (v == null || !v.Exists() || v.Driver != ped || !JobTable.Drives(JobTable.Find(duty), v.Model.Hash))
             {
                 _outOfVehicleMs += stepMs;
-                if (_outOfVehicleMs >= LeftVehicleMs && _ctx.EndDuty != null) _ctx.EndDuty();
+                if (!_leftWarned && _outOfVehicleMs >= LeftVehicleWarnMs)
+                {
+                    _leftWarned = true;
+                    Help.Show(Lang.C("work.warn.returnShift"), 7000, true);
+                    Log.Write("Shift: out of the work vehicle for 60 s, warning shown");
+                    if (_workVeh != null && _workVeh.Exists() && !_workVeh.IsDead && _workBlip == null)
+                    {
+                        // Rockstar marks the player's work vehicle with a friendly blue blip and a route back to it.
+                        _workBlip = Blips.ForVehicle(_workVeh, BlipColor.Blue, Lang.T("job." + JobTable.Find(duty).Key + ".name"), route: true);
+                    }
+                }
+                if (_outOfVehicleMs >= LeftVehicleMs && _ctx.EndDuty != null) { Log.Write("Shift: out of the work vehicle for 3 min, shift ended"); _ctx.EndDuty(); }
                 return false;
             }
+            if (_leftWarned) Log.Write("Shift: back in the work vehicle after the warning");
             _outOfVehicleMs = 0;
+            _leftWarned = false;
+            if (_workBlip != null) { if (_workBlip.Exists()) _workBlip.Delete(); _workBlip = null; }
+            if (_workVeh != v)
+            {
+                ReleaseWorkVehicle();
+                _workVeh = v;
+                _workVeh.IsPersistent = true;
+            }
             // The tow truck's horn would start the game's own towing job.
             if (duty == DutyJob.Tow) Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 86, true);
-            if (Game.Player.WantedLevel > 0) return false; // no new calls until the police give up
             veh = v;
             return true;
         }
@@ -190,7 +245,7 @@ namespace JobsAndGigs.Jobs
             if (_firstCall && JobTable.IsWork(duty))
             {
                 _firstCall = false;
-                _nextOfferRemainingMs = 8000 + _ctx.Rng.Next(4000);
+                _nextOfferRemainingMs = 4000 + _ctx.Rng.Next(3000);
                 _offerScheduled = true;
                 return;
             }
@@ -215,11 +270,11 @@ namespace JobsAndGigs.Jobs
             double rating = _ctx.RatingFor(DutyJob.Delivery);
             bool highRating = RatingRules.HasHighRatingBonus(rating);
 
-            float minR = onFoot ? 30f : 120f;
+            float minR = onFoot ? 80f : 150f; // never a restaurant right beside the player
             float maxR = onFoot ? 900f : 2000f;
             Stop restaurant = _ctx.Picker.Pick(_ctx.Stops, StopType.Restaurant, ped.Position.X, ped.Position.Y, minR, maxR, hour, null, false, _ctx.Rng, Metro.InCity);
             if (restaurant == null)
-                restaurant = _ctx.Picker.Pick(_ctx.Stops, StopType.Restaurant, ped.Position.X, ped.Position.Y, 20f, 5500f, hour, null, false, _ctx.Rng, Metro.InCity);
+                restaurant = _ctx.Picker.Pick(_ctx.Stops, StopType.Restaurant, ped.Position.X, ped.Position.Y, 50f, 5500f, hour, null, false, _ctx.Rng, Metro.InCity);
             if (restaurant == null) return null;
 
             return TryBuildDeliveryFromRestaurant(restaurant, onFoot);
@@ -260,7 +315,7 @@ namespace JobsAndGigs.Jobs
             double rating = _ctx.RatingFor(DutyJob.Taxi);
             bool highRating = RatingRules.HasHighRatingBonus(rating);
 
-            // Pick a nearby street pickup point 150-550 m away.
+            // A street pickup 150-550 m away (Rockstar's taxi: 100 m to 1 km, never beside the player).
             double angle = _ctx.Rng.NextDouble() * Math.PI * 2.0;
             float dist = 150f + (float)(_ctx.Rng.NextDouble() * 400.0);
             Vector3 probe = ped.Position + new Vector3((float)Math.Cos(angle) * dist, (float)Math.Sin(angle) * dist, 0f);
@@ -283,12 +338,14 @@ namespace JobsAndGigs.Jobs
 
             string prefFlag = StopPicker.PreferredTaxiFlag(hour, _ctx.Rng);
             Stop dropoff = !string.IsNullOrEmpty(prefFlag)
-                ? _ctx.Picker.Pick(_ctx.Stops, StopType.TaxiDest, pickupPos.X, pickupPos.Y, 500f, 4000f, hour, prefFlag, highRating, _ctx.Rng, StopFit.Ride)
+                ? _ctx.Picker.Pick(_ctx.Stops, StopType.TaxiDest, pickupPos.X, pickupPos.Y, 1000f, 4000f, hour, prefFlag, highRating, _ctx.Rng, StopFit.Ride)
                 : null;
             if (dropoff == null)
-                dropoff = _ctx.Picker.Pick(_ctx.Stops, StopType.TaxiDest, pickupPos.X, pickupPos.Y, 500f, 5000f, hour, null, highRating, _ctx.Rng, StopFit.Ride);
+                dropoff = _ctx.Picker.Pick(_ctx.Stops, StopType.TaxiDest, pickupPos.X, pickupPos.Y, 1000f, 4000f, hour, null, highRating, _ctx.Rng, StopFit.Ride); // Rockstar's drops: 1-4 km
             if (dropoff == null)
-                dropoff = _ctx.Picker.Pick(_ctx.Stops, StopType.Home, pickupPos.X, pickupPos.Y, 500f, 5000f, hour, null, highRating, _ctx.Rng, StopFit.Ride);
+                dropoff = _ctx.Picker.Pick(_ctx.Stops, StopType.TaxiDest, pickupPos.X, pickupPos.Y, 700f, 5000f, hour, null, highRating, _ctx.Rng, StopFit.Ride);
+            if (dropoff == null)
+                dropoff = _ctx.Picker.Pick(_ctx.Stops, StopType.Home, pickupPos.X, pickupPos.Y, 700f, 5000f, hour, null, highRating, _ctx.Rng, StopFit.Ride);
             if (dropoff == null)
                 dropoff = BuildFallbackTaxiStop(pickupPos, _ctx.Rng);
             if (dropoff == null) return null;
@@ -302,12 +359,12 @@ namespace JobsAndGigs.Jobs
             for (int attempt = 0; attempt < 6; attempt++)
             {
                 double ang = (rng != null ? rng.NextDouble() : 0.35) * Math.PI * 2.0;
-                float d = 900f + (float)((rng != null ? rng.NextDouble() : 0.5) * 1800.0);
+                float d = 1200f + (float)((rng != null ? rng.NextDouble() : 0.5) * 2400.0); // 1.2-3.6 km straight, inside Rockstar's 1-4 km by road
                 Vector3 probe = from + new Vector3((float)Math.Cos(ang) * d, (float)Math.Sin(ang) * d, 0f);
                 if (StopPicker.IsRestrictedZone(probe.X, probe.Y)) continue;
                 Vector3 road = GTA.World.GetNextPositionOnStreet(probe);
                 if (road == Vector3.Zero || StopPicker.IsRestrictedZone(road.X, road.Y) || !Metro.City(road.X, road.Y)) continue;
-                if (road.DistanceTo(from) < 400f) continue;
+                if (road.DistanceTo(from) < 900f) continue;
                 var s = new Stop { Type = StopType.TaxiDest, Id = "road_dest", X = road.X, Y = road.Y, Z = road.Z };
                 string zone = GTA.World.GetZoneLocalizedName(road);
                 s.Extra["name"] = string.IsNullOrEmpty(zone) ? GTA.World.GetStreetName(road) : zone;

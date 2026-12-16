@@ -45,6 +45,9 @@ namespace JobsAndGigs.Jobs
         private int _leaveAt;
         private double _seconds;
         private Vector3 _spot, _blipAt;
+        private readonly float _sceneHeading;
+        // Built once per call, so nothing is formatted every frame.
+        private readonly string _objGo, _objFix, _helpGetOut, _helpCloser, _helpStart, _helpCharging, _promptFirst, _promptLast;
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -59,12 +62,21 @@ namespace JobsAndGigs.Jobs
         private MechanicJob(Vehicle veh, JobContext ctx, Stop scene) : base(DutyJob.Mechanic, veh, ctx)
         {
             _spot = Pos(scene);
+            _sceneHeading = scene.Heading;
             _fault = DevFault >= 0 ? (Fault)DevFault : (Fault)ctx.Rng.Next(3);
             ctx.Picker.Remember(scene.Id);
             double miles = PayRules.RouteMiles(0, scene.Distance2D(veh.Position.X, veh.Position.Y));
             _expected = DriveSeconds(miles) + 120;
             Estimate = Payout(ctx, 0.8, false, miles).Total;
             OfferSummary = Lang.C("mechanic.offer." + Keys[(int)_fault], "area", Area(scene), "est", Money(Estimate)) + " (" + Lang.Miles(miles) + ")";
+            _objGo = Lang.C("mechanic.obj.go");
+            _objFix = Lang.C("mechanic.obj.fix");
+            _helpGetOut = Lang.C("work.getOut");
+            _helpCloser = Lang.C("mechanic.closer");
+            _helpStart = Lang.C("mechanic.start");
+            _helpCharging = Lang.C("mechanic.charging");
+            _promptFirst = Lang.C("mechanic.prompt." + Keys[(int)_fault] + "1");
+            _promptLast = Lang.C("mechanic.prompt." + Keys[(int)_fault] + "2");
         }
 
         public override string FailKey { get { return _carLost ? "mechanic.destroyed" : base.FailKey; } }
@@ -88,14 +100,17 @@ namespace JobsAndGigs.Jobs
 
         public override JobState OnTimeout(JobState state, JobContext ctx)
         {
-            return state == JobState.AtPickup ? JobState.Interrupted : JobState.Idle;
+            if (state != JobState.AtPickup) return JobState.Idle;
+            // Time already costs pay (Condition). A car left unfixed this long is towed away by someone else, with the reason given.
+            Feed("mechanic.towed");
+            return JobState.Interrupted;
         }
 
         public override JobState OnTickState(JobState state, JobContext ctx, double dt)
         {
             Ped player = Game.Player.Character;
             if (VehLost) return JobState.Interrupted;
-            _seconds += dt;
+            if (!ctx.HeldByWanted) _seconds += dt; // the police hold the job: the pay clock waits
             float d = SpotResolver.HorizontalDistance(player.Position, _spot);
 
             if (!_asked && SpotResolver.Near(_spot, d, 130f))
@@ -120,8 +135,12 @@ namespace JobsAndGigs.Jobs
                 ctx.Bars.UpdateProgressAndMoney((float)Condition, Estimate);
             }
             if (state == JobState.ToPickup)
+            {
+                if (player.IsInVehicle(Veh) && Game.Player.WantedLevel == 0) Objective.Show(_objGo); // the runner's own line ("Get back in", "Lose the cops") wins while out of the vehicle or wanted
                 return _car != null && d <= 25f && (!player.IsInVehicle() || Veh.Speed < 1f) ? JobState.AtPickup : JobState.ToPickup;
+            }
             if (d > 90f && !_fixed) return JobState.ToPickup;
+            if (!_fixed && Game.Player.WantedLevel == 0) Objective.Show(_objFix);
             return Repair(player, ctx);
         }
 
@@ -129,7 +148,13 @@ namespace JobsAndGigs.Jobs
         {
             Vector3 pos;
             float heading;
-            if (!ctx.Registry.CanSpawnVehicle || !Roads.CarSpot(_spot, false, out pos, out heading)) return false;
+            if (!ctx.Registry.CanSpawnVehicle) return false;
+            if (!Roads.CarSpot(_spot, false, out pos, out heading))
+            {
+                pos = SpotResolver.ResolveGroundSpot(_spot, true); // no free kerb: it stopped on the ground by the place instead
+                heading = _sceneHeading;
+            }
+            FireJob.FreeKerbSpot(ref pos, heading); // never on top of a parked car, the truck or the player
             _car = GTA.World.CreateVehicle(_carReq.Model, pos, heading);
             _carReq.ReleaseModel();
             if (_car == null || !_car.Exists()) { _car = null; return false; }
@@ -182,16 +207,17 @@ namespace JobsAndGigs.Jobs
             {
                 StopWorking(player);
                 if (_step == Step.Fetch && _fault == Fault.Battery && player.IsInVehicle(Veh)) return Charge();
-                if (_tools.Active) _tools.End(player, ctx.Registry, null);
-                if (player.IsInVehicle(Veh) && Veh.Speed < 1f) Help.ShowThisFrame(Lang.C("work.getOut"));
+                if (_tools.Active && !player.IsInVehicle(Veh)) _tools.End(player, ctx.Registry, null); // moving the truck keeps what they carry
+                if (player.IsInVehicle(Veh) && Veh.Speed < 1f) Help.ShowThisFrame(_helpGetOut);
                 return JobState.AtPickup;
             }
 
-            if (_fault == Fault.Battery && _step != Step.Tools && Veh.Position.DistanceTo(_car.Position) > JumpReach)
+            // Said before the tools are fetched, so nobody carries them over only to be sent back to move the truck.
+            if (_fault == Fault.Battery && Veh.Position.DistanceTo(_car.Position) > JumpReach)
             {
                 StopWorking(player);
-                Point(ctx, _car.Position, Lang.T("mechanic.blip"));
-                Help.ShowThisFrame(Lang.C("mechanic.closer"));
+                Point(ctx, _car.Position, Lang.T("mechanic.blip"), BlipColor.Blue);
+                Help.ShowThisFrame(_helpCloser);
                 return JobState.AtPickup;
             }
 
@@ -199,7 +225,7 @@ namespace JobsAndGigs.Jobs
             if (_step == Step.Fetch && _fault == Fault.Battery)
             {
                 Point(ctx, Veh.Position, Lang.T("work.blip.vehicle"));
-                Help.ShowThisFrame(Lang.C("mechanic.start"));
+                Help.ShowThisFrame(_helpStart);
                 return JobState.AtPickup;
             }
             if (_step == Step.Tools || _step == Step.Fetch || !_tools.Active && !(_fault == Fault.Battery && _step == Step.Last))
@@ -218,9 +244,9 @@ namespace JobsAndGigs.Jobs
             }
 
             Vector3 spot = WorkSpot();
-            Point(ctx, spot, Lang.T("mechanic.blip"));
+            Point(ctx, spot, Lang.T("mechanic.blip"), BlipColor.Blue); // the customer's car: blue, as Rockstar marks a friendly
             if (!SpotResolver.WithinTrigger(player.Position, spot, 2.0f, 3f)) { StopWorking(player); return JobState.AtPickup; }
-            bool done = Hold(Lang.C("mechanic.prompt." + Keys[(int)_fault] + (_step == Step.First ? "1" : "2")), RepairMs);
+            bool done = Hold(_step == Step.First ? _promptFirst : _promptLast, RepairMs);
             if (Buttons.ContextHeld) Work(player); else StopWorking(player);
             if (!done) return JobState.AtPickup;
 
@@ -257,8 +283,8 @@ namespace JobsAndGigs.Jobs
             int now = Game.GameTime;
             int step = now - _chargeAt;
             _chargeAt = now;
-            if (Veh.Position.DistanceTo(_car.Position) > JumpReach) { Help.ShowThisFrame(Lang.C("mechanic.closer")); return JobState.AtPickup; }
-            Help.ShowThisFrame(Lang.C("mechanic.charging"));
+            if (Veh.Position.DistanceTo(_car.Position) > JumpReach) { Help.ShowThisFrame(_helpCloser); return JobState.AtPickup; }
+            Help.ShowThisFrame(_helpCharging);
             if (Veh.IsEngineRunning && Veh.Speed < 1f && step < 250) _chargeMs += step;
             if (_chargeMs < ChargeMs) return JobState.AtPickup;
             Help.Clear();
@@ -268,11 +294,12 @@ namespace JobsAndGigs.Jobs
             return JobState.AtPickup;
         }
 
-        private void Point(JobContext ctx, Vector3 at, string name)
+        private void Point(JobContext ctx, Vector3 at, string name, BlipColor color = BlipColor.Yellow)
         {
             if (at.DistanceTo(_blipAt) < 2f) return;
             _blipAt = at;
-            MoveLeg(ctx, at, name);
+            Target = at;
+            ctx.Blips.MoveStop(at, name, color, BlipSprite.Standard, false); // close by: no route line
         }
 
         private void Work(Ped player)

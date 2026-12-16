@@ -22,7 +22,7 @@ namespace JobsAndGigs.Core
 {
     public sealed class Main : Script
     {
-        public const string ModVersion = "1.0.0";
+        public const string ModVersion = "1.1.0";
 
         private readonly Config _config;
         private readonly Scheduler _scheduler;
@@ -147,6 +147,7 @@ namespace JobsAndGigs.Core
 
             Tips.Save = () => _save;
             Tips.Enabled = () => EffectiveTips();
+            Tips.KeysText = KeysTip;
             Sounds.Enabled = () => true;
             Speech.Enabled = EffectiveNpcVoices;
 
@@ -162,7 +163,9 @@ namespace JobsAndGigs.Core
                 () => _runner.CancelByPlayer(),
                 LanguageChoice,
                 UseLanguage,
-                () => SettingsChanged());
+                () => SettingsChanged(),
+                ShareSetting,
+                GameLanguage());
             _loadMenu = new LoadMenu(_menu.Pool, StartTruckingLoad);
 
             try
@@ -223,6 +226,7 @@ namespace JobsAndGigs.Core
             _scheduler.Add("JobBars", "job info bars", 0, () => _bars.Process(EffectiveJobBars(), _gate == PauseReason.None, _menu.IsOpen), runWhilePaused: true);
             if (_phone != null)
                 _scheduler.Add("Phone", "the Jobs phone contact", 0, () => PhoneHost.Update(_phone), runWhilePaused: true);
+            _scheduler.Add("Shard", "the job done message", 0, () => Shard.Update(_gate == PauseReason.None), runWhilePaused: true);
             _scheduler.Add("Input", "controls and tips", 0, InputTick);
             _scheduler.Add("Duty", "job offers and street hails", 0, () => _dispatcher.Update(_duty, _cabPaused));
             _scheduler.Add("JobRunner", "active job", 0, () => _runner.Update());
@@ -268,9 +272,14 @@ namespace JobsAndGigs.Core
             try
             {
                 if (setting != null && _saveDir != null) File.WriteAllText(Path.Combine(_saveDir, "language.txt"), setting);
-                int gameLang = 0;
-                try { gameLang = (int)Game.Language; } catch (Exception ex) { Log.Error("Game language", ex); }
-                Lang.Load(_langDir, Lang.Resolve(setting ?? LanguageSetting(), gameLang), Log.Write);
+                int gameLang = GameLanguage();
+                string code = Lang.Resolve(setting ?? LanguageSetting(), gameLang);
+                if (Lang.NeedsGameFont(code) && code != Lang.CodeForGame(gameLang))
+                {
+                    Log.Write("Language: " + code + " only shows when the game itself runs in it; using English");
+                    code = "en";
+                }
+                Lang.Load(_langDir, code, Log.Write);
                 if (setting != null)
                 {
                     if (_phone != null) PhoneHost.Rename(_phone);
@@ -284,6 +293,71 @@ namespace JobsAndGigs.Core
                 }
             }
             catch (Exception ex) { Log.Error("Language", ex); }
+        }
+
+        private static int GameLanguage()
+        {
+            try { return (int)Game.Language; }
+            catch (Exception ex) { Log.Error("Game language", ex); return 0; }
+        }
+
+        /// <summary>First tip without the phone contact: the keys that open Jobs instead.</summary>
+        private string KeysTip()
+        {
+            string keys = MenuKeysText();
+            return keys == null ? Lang.T("ui.tips.jobs") : Lang.T("ui.tips.jobsKeys", "keys", keys);
+        }
+
+        /// <summary>The key and/or controller buttons that open Jobs, or null when only the phone does.</summary>
+        private string MenuKeysText()
+        {
+            const string pad = "RB + D-pad Down";
+            string key = _menuKey != Keys.None ? _menuKey.ToString() : null;
+            return key != null && _config.MenuButton ? Lang.T("ui.keys.or", "a", key, "b", pad)
+                : key ?? (_config.MenuButton ? pad : null);
+        }
+
+        /// <summary>One line in the feed when the mod has loaded, once per run of the game (not again after a script reload),
+        /// saying how to open it, as script mods conventionally do.</summary>
+        private void LoadedNote()
+        {
+            string mark = Path.Combine(_dataDir, "session.txt");
+            string stamp;
+            try { stamp = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture); }
+            catch (Exception ex) { Log.Error("Game start time", ex); return; }
+            try
+            {
+                if (File.Exists(mark) && File.ReadAllText(mark).Trim() == stamp) return;
+                File.WriteAllText(mark, stamp);
+            }
+            catch (Exception ex) { Log.Error("Session mark", ex); }
+            string keys = MenuKeysText();
+            string text = _phone != null ? Lang.T("main.loaded")
+                : keys != null ? Lang.T("main.loadedKeys", "keys", keys) : Lang.T("main.loaded");
+            Notifier.PostLine(text);
+        }
+
+        /// <summary>A setting changed in the menu is the same for all three characters, not only the one playing.</summary>
+        private void ShareSetting(Action<SavedSettings> apply)
+        {
+            if (_saves == null || apply == null) return;
+#if DEVTOOLS
+            if (_realSave != null) return;
+#endif
+            for (int i = 0; i < FreeRoamRules.CharacterKeys.Length; i++)
+            {
+                string who = FreeRoamRules.CharacterKeys[i];
+                if (who == _activeChar) continue;
+                try
+                {
+                    SaveService.LoadResult other = _saves.Load(who);
+                    if (other.Recovered || other.Source == "locked" || other.Save == null) continue;
+                    if (other.Save.Settings == null) other.Save.Settings = new SavedSettings();
+                    apply(other.Save.Settings);
+                    _saves.Save(other.Save);
+                }
+                catch (Exception ex) { Log.Error("Share setting with " + who, ex); }
+            }
         }
 
         private void LoadLanguage()
@@ -394,7 +468,9 @@ namespace JobsAndGigs.Core
         private void OutfitTick()
         {
             if (_save == null || PauseGate.ProtagonistKey(Game.Player.Character) != _activeChar) return;
-            bool open = _gate == PauseReason.None, story = _gate == PauseReason.Mission || _gate == PauseReason.SideJob;
+            // A character switch takes the uniform off the one being left, so they aren't seen in it later.
+            bool open = _gate == PauseReason.None,
+                story = _gate == PauseReason.Mission || _gate == PauseReason.SideJob || _gate == PauseReason.CharacterSwitch;
             if (!open && !story) return;
             DutyJob work = story ? DutyJob.None : _duty;
             if (open && _runner.IsActive && _runner.CurrentJob != null) work = _runner.CurrentJob.Kind; // trucking has no shift of its own
@@ -461,6 +537,7 @@ namespace JobsAndGigs.Core
             Vector3 truckPos, trailerPos;
             float truckH, trailerH;
             _interact.GetDepotSpawns(_stops, out truckPos, out truckH, out trailerPos, out trailerH);
+            ClearOurWaypoint();
 #if DEVTOOLS
             var job = new TruckingJob(offer, truckPos, truckH, trailerPos, trailerH, _config.DevTools);
 #else
@@ -480,7 +557,54 @@ namespace JobsAndGigs.Core
         {
             bool busy = _runner.IsActive || _menu.IsOpen;
             _vehicleStart.UpdatePrompt(_jobCtx, EffectiveVehiclePrompts(), _duty, busy, StartFromVehicle);
-            _vehicleStart.UpdateParked(_jobCtx, _runner.IsActive);
+            _vehicleStart.UpdateParked(_jobCtx, _runner.IsActive, _duty == DutyJob.None);
+            WaypointToParked();
+        }
+
+        // The waypoint Find Work set, so it can follow the parked vehicle and go away once the shift starts.
+        // A waypoint the player set themselves is never touched.
+        private Vector3 _ourWaypoint;
+        private bool _ourWaypointSet, _waypointOnVehicle;
+
+        private void SetOurWaypoint(float x, float y)
+        {
+            Function.Call(Hash.SET_NEW_WAYPOINT, x, y);
+            _ourWaypoint = new Vector3(x, y, 0f);
+            _ourWaypointSet = true;
+            _waypointOnVehicle = false;
+        }
+
+        private bool OurWaypointActive()
+        {
+            if (!_ourWaypointSet) return false;
+            if (Function.Call<bool>(Hash.IS_WAYPOINT_ACTIVE))
+            {
+                int blip = Function.Call<int>(Hash.GET_FIRST_BLIP_INFO_ID, 8);
+                Vector3 at = Function.Call<Vector3>(Hash.GET_BLIP_INFO_ID_COORD, blip);
+                float dx = at.X - _ourWaypoint.X, dy = at.Y - _ourWaypoint.Y;
+                if (dx * dx + dy * dy < 100f) return true;
+            }
+            _ourWaypointSet = false; // reached, removed, or replaced by the player's own
+            return false;
+        }
+
+        private void ClearOurWaypoint()
+        {
+            if (OurWaypointActive()) Function.Call(Hash.SET_WAYPOINT_OFF);
+            _ourWaypointSet = false;
+        }
+
+        /// <summary>Once the base's vehicle is parked, the waypoint moves from the recorded base onto the vehicle itself.</summary>
+        private void WaypointToParked()
+        {
+            if (!_ourWaypointSet || _waypointOnVehicle) return;
+            Vehicle parked = _vehicleStart.Parked;
+            Stop at = _vehicleStart.ParkedBase;
+            if (parked == null || !parked.Exists() || at == null || at.Distance2D(_ourWaypoint.X, _ourWaypoint.Y) > 5f) return;
+            if (!OurWaypointActive()) return;
+            Vector3 v = parked.Position;
+            SetOurWaypoint(v.X, v.Y);
+            _waypointOnVehicle = true;
         }
 
         private void StartFromVehicle(DutyJob job)
@@ -490,21 +614,29 @@ namespace JobsAndGigs.Core
             _menu.SyncDutyRows();
         }
 
-        /// <summary>Jobs > Find work: a GPS route to where the vehicle is kept, or a hint when that place isn't recorded.</summary>
+        /// <summary>The Jobs contact answered: the menu in free roam, otherwise a line saying why not.</summary>
         private void AnswerPhone()
         {
             if (_gate == PauseReason.None) _menu.Open();
             else if (_gate == PauseReason.Mission || _gate == PauseReason.SideJob) UI.Help.Show(Lang.T("ui.phone.mission"));
+            else UI.Help.Show(Lang.T("ui.phone.busy"));
         }
 
+        /// <summary>Jobs > Find work: a GPS route to where the vehicle is kept, or a hint when that place isn't recorded.</summary>
         private void FindWork(DutyJob job)
         {
-            if (job == DutyJob.Trucking) { RouteToPortDepot(); return; }
             JobInfo info = JobTable.Find(job);
+            Vehicle driven;
+            if (info != null && _duty != job && !_runner.IsActive && Game.Player.WantedLevel == 0 && VehicleStart.DrivenJob(_stops, out driven) == info)
+            {
+                StartFromVehicle(job); // already sitting in its vehicle: start the shift
+                return;
+            }
+            if (job == DutyJob.Trucking) { RouteToPortDepot(); return; }
             if (info == null) return;
             Vector3 p = Game.Player.Character.Position;
             Stop at = JobTable.NearestBase(_stops, info, p.X, p.Y);
-            if (at != null) Function.Call(Hash.SET_NEW_WAYPOINT, at.X, at.Y);
+            if (at != null) SetOurWaypoint(at.X, at.Y);
             string text = Lang.T("job." + info.Key + ".desc");
             if (at != null) text = Lang.T("work.find.route") + " " + text;
             Notifier.Post("CHAR_DEFAULT", DutyBrand(job), Lang.T("duty.subject.status"), text);
@@ -530,6 +662,7 @@ namespace JobsAndGigs.Core
             DeliveryJob job = _dispatcher.TryBuildDeliveryFromRestaurant(restaurant, onFoot: true);
             if (job != null)
             {
+                ClearOurWaypoint();
                 _runner.Start(job, skipOffer: true);
                 _interact.RefreshStartBlips(_stops, EffectiveShowStartBlips(), false, _config);
             }
@@ -579,7 +712,8 @@ namespace JobsAndGigs.Core
                     // Offer optional +$100 return bonus if player used a depot semi truck (even if they just stepped out).
                     Ped ped = Game.Player.Character;
                     Vehicle cur = ped != null && ped.Exists() ? (ped.CurrentVehicle ?? ped.LastVehicle) : null;
-                    if (cur != null && cur.Exists() && Markers.IsModPlate(cur.Mods.LicensePlate))
+                    // The job released the truck already, which gave it an ordinary plate, so the Registry is asked as well.
+                    if (cur != null && cur.Exists() && (Markers.IsModPlate(cur.Mods.LicensePlate) || _registry.WasReleased(cur)))
                         _dispatcher.WatchDepotTruckReturn(cur, _interact.DepotOfficePos(_stops));
                 }
                 if (res.Stars >= 1 && res.Stars <= 5)
@@ -650,7 +784,8 @@ namespace JobsAndGigs.Core
 
             string who = PauseGate.ProtagonistKey(Game.Player.Character);
             if (who != null) LoadCharacterSave(who);
-            Tips.Show(Tip.Jobs);
+            Tips.Show(_phone != null ? Tip.Jobs : Tip.Keys); // without iFruitAddon2 there's no Jobs contact, so the keys are the way in
+            LoadedNote();
         }
 
         private void LoadCharacterSave(string characterKey)
@@ -671,6 +806,10 @@ namespace JobsAndGigs.Core
                 SaveNow();
             }
 
+            // A shift belongs to the character who worked it.
+            _shiftJobs = 0;
+            _shiftEarned = 0;
+            _cleanStreak = 0;
             VigilanteJob.ResetStreak();
             _activeChar = characterKey;
             SaveService.LoadResult loaded;
@@ -731,6 +870,7 @@ namespace JobsAndGigs.Core
 
             _duty = next;
             VigilanteJob.ResetStreak();
+            if (next != DutyJob.None) ClearOurWaypoint(); // it led here; the job sets its own route
             if (next == DutyJob.Delivery)
             {
                 Log.Write("Duty: Delivery ON (" + _activeChar + ")");
@@ -755,36 +895,61 @@ namespace JobsAndGigs.Core
             SaveNow();
         }
 
-        private void PostShiftSummary(DutyJob ended)
+        /// <summary>A story mission, side job, Director Mode or character switch ends the shift, as Rockstar's own odd jobs do.
+        /// The summary waits until free roam is back.</summary>
+        private void EndDutyForPause(PauseReason gate)
+        {
+            if (_duty == DutyJob.None) return;
+            DutyJob prev = _duty;
+            Log.Write("Duty: OFF for " + gate + " (" + _activeChar + ")");
+            PostShiftSummary(prev, true);
+            _duty = DutyJob.None;
+            _cabPaused = false;
+            _shiftJobs = 0;
+            _shiftEarned = 0;
+            _cleanStreak = 0;
+            VigilanteJob.ResetStreak();
+            _menu.SyncDutyRows();
+            SaveNow();
+        }
+
+        private void PostShiftSummary(DutyJob ended, bool queued = false)
         {
             string brand = DutyBrand(ended);
             string prefix = ended == DutyJob.Delivery ? "duty.delivery" : ended == DutyJob.Taxi ? "duty.taxi" : "duty.work";
             string emptyKey = prefix + ".offEmpty";
             string fullKey = prefix + ".off";
 
+            string subject, text;
             if (_shiftJobs <= 0)
             {
-                Notifier.Post("CHAR_DEFAULT", brand, Lang.T("duty.subject.status"), Lang.T(emptyKey));
-                return;
+                subject = Lang.T("duty.subject.status");
+                text = Lang.T(emptyKey);
             }
-
-            JobStats st = _save != null ? _save.ForJob(ended) : null;
-            string rating = (st != null ? st.AverageRating() : JobStats.DefaultRating).ToString("0.0", CultureInfo.InvariantCulture);
-            Notifier.Post("CHAR_DEFAULT", brand, Lang.T("duty.subject.shift"),
-                Lang.C(fullKey, "jobs", _shiftJobs, "earned", _shiftEarned.ToString("N0", CultureInfo.InvariantCulture), "rating", rating));
+            else
+            {
+                JobStats st = _save != null ? _save.ForJob(ended) : null;
+                string rating = (st != null ? st.AverageRating() : JobStats.DefaultRating).ToString("0.0", CultureInfo.InvariantCulture);
+                subject = Lang.T("duty.subject.shift");
+                text = Lang.C(fullKey, "jobs", _shiftJobs, "earned", _shiftEarned.ToString("N0", CultureInfo.InvariantCulture), "rating", rating);
+            }
+            if (queued) _notifier.Send(NoteKind.Summary, "CHAR_DEFAULT", brand, subject, text); // held until the pause is over
+            else Notifier.Post("CHAR_DEFAULT", brand, subject, text);
         }
 
         private void RouteToPortDepot()
         {
             Vector3 office = _interact.DepotOfficePos(_stops);
-            Function.Call(Hash.SET_NEW_WAYPOINT, office.X, office.Y);
+            SetOurWaypoint(office.X, office.Y);
             Notifier.Post("CHAR_DEFAULT", Lang.T("brand.trucking"), Lang.T("duty.subject.status"), Lang.T("duty.trucking.route"));
             Log.Write("Trucking: waypoint set to Port of Los Santos depot");
         }
 
         private void InputTick()
         {
+            Buttons.Track();
             Tips.Update();
+            UI.Help.Update();
             // RB + D-pad Left opens the Office of Fronts & Rivals, so ours closes, as with O.
             if (_besideFronts && _menu.IsOpen && Game.LastInputMethod == InputMethod.GamePad
                 && Game.IsControlPressed(GTA.Control.FrontendLeft) && Game.IsControlPressed(GTA.Control.FrontendRb)) _menu.HideAll();
@@ -793,7 +958,9 @@ namespace JobsAndGigs.Core
             if (Game.LastInputMethod != InputMethod.GamePad) return;
             bool down = Game.IsControlPressed(GTA.Control.FrontendDown);
             bool rb = Game.IsControlPressed(GTA.Control.FrontendRb);
+            // RB is also cover and D-pad Down also the character wheel, so either one held keeps the other's game action quiet.
             if (down) Game.DisableControlThisFrame(GTA.Control.Cover);
+            if (rb) Game.DisableControlThisFrame(GTA.Control.CharacterWheel);
             if (down && rb && (Game.IsControlJustPressed(GTA.Control.FrontendDown) || Game.IsControlJustPressed(GTA.Control.FrontendRb)))
                 _menu.Toggle();
         }
@@ -883,13 +1050,9 @@ namespace JobsAndGigs.Core
                     if (gate != PauseReason.None && _menu.IsOpen) _menu.HideAll();
                     _runner.OnPauseGateChanged(gate);
                     if (PauseGate.ClearsWorld(gate)) ClearWorld("gate " + gate, gate);
-                    if (gate == PauseReason.CharacterSwitch && _duty != DutyJob.None)
-                    {
-                        _duty = DutyJob.None;
-                        _cabPaused = false;
-                        _menu.SyncDutyRows();
-                        SaveNow();
-                    }
+                    if (gate == PauseReason.CharacterSwitch || gate == PauseReason.Mission || gate == PauseReason.SideJob
+                        || gate == PauseReason.DirectorMode)
+                        EndDutyForPause(gate);
                     _gate = gate;
                     _gateKnown = true;
                 }
@@ -952,7 +1115,16 @@ namespace JobsAndGigs.Core
                 _blips.Clear();
                 if (_interact != null) _interact.ClearStartBlips(); // they come back with free roam
                 _bars.Hide();
-                int n = _registry.DeleteAll();
+                // Unless the player died or was arrested, the vehicle they sit in (and its trailer) stays: released, not deleted under them.
+                Vehicle keep = null, keepTrailer = null;
+                Ped me = Game.Player.Character;
+                if (paused != PauseReason.PlayerNotPlaying && me != null && me.Exists() && me.IsInVehicle())
+                {
+                    keep = me.CurrentVehicle;
+                    var trailer = new OutputArgument();
+                    if (keep != null && Function.Call<bool>(Hash.GET_VEHICLE_TRAILER_VEHICLE, keep, trailer)) keepTrailer = trailer.GetResult<Vehicle>();
+                }
+                int n = _registry.DeleteAll(keep, keepTrailer);
                 if (n > 0) Log.Write("Cleared " + n + " mod entities (" + why + ")");
             }
             catch (Exception ex) { Log.Error("ClearWorld", ex); }
@@ -1044,7 +1216,9 @@ namespace JobsAndGigs.Core
 
         private void OnAborted(object sender, EventArgs e)
         {
+            try { Shard.Stop(); } catch (Exception ex) { Log.Error("Shard on abort", ex); } // frees the scaleform
             ClearSignals();
+            if (_runner == null || _menu == null || _interact == null) { Log.Write("==== Jobs & Gigs stopped"); return; } // switched off or failed at load: nothing was started
             _menu.HideAll();
             _runner.AbortAll();
             _interact.ClearStartBlips();

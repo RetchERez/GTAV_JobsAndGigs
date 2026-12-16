@@ -106,10 +106,20 @@ namespace JobsAndGigs.Core
             return false;
         }
 
+        /// <summary>Rockstar never offers work during a minigame, a character switch, or while the player has no control
+        /// (a phone call, a shop menu, a scripted moment). Checked right before an offer as well as by the gate.</summary>
+        public static bool OffersBlocked()
+        {
+            return Function.Call<bool>(Hash.IS_MINIGAME_IN_PROGRESS)
+                || Function.Call<bool>(Hash.IS_PLAYER_SWITCH_IN_PROGRESS)
+                || !Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player)
+                || Function.Call<bool>(Hash.IS_CUTSCENE_PLAYING);
+        }
+
         /// <summary>True when a pause must clear mod entities and end any active job as interrupted/failed.</summary>
         public static bool ClearsWorld(PauseReason r)
         {
-            return r == PauseReason.Online || r == PauseReason.Mission || r == PauseReason.RandomEvent
+            return r == PauseReason.Online || r == PauseReason.Mission
                 || r == PauseReason.CharacterSwitch || r == PauseReason.Minigame || r == PauseReason.SideJob
                 || r == PauseReason.DirectorMode || r == PauseReason.NotProtagonist || r == PauseReason.PlayerNotPlaying;
         }

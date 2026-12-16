@@ -64,9 +64,9 @@ namespace JobsAndGigs.World
             ClearStartBlips();
             _blipsVisible = true;
 
-            // Port of Los Santos depot blip (short-range).
+            // Port of Los Santos depot blip (short-range), unless Trucking is switched off in the INI.
             Vector3 depotPos = DepotOfficePos(stops);
-            Blip depotBlip = GTA.World.CreateBlip(depotPos);
+            Blip depotBlip = config == null || config.TruckingEnabled ? GTA.World.CreateBlip(depotPos) : null;
             if (depotBlip != null && depotBlip.Exists())
             {
                 depotBlip.Sprite = BlipSprite.Truck;
@@ -80,7 +80,7 @@ namespace JobsAndGigs.World
             if (stops != null)
             {
                 List<Stop> ranks = stops.OfType(StopType.TaxiRank);
-                for (int i = 0; i < ranks.Count; i++)
+                for (int i = 0; i < ranks.Count && (config == null || config.TaxiEnabled); i++)
                 {
                     Stop r = ranks[i];
                     if (!Metro.City(r.X, r.Y)) continue;
@@ -111,7 +111,7 @@ namespace JobsAndGigs.World
             }
         }
 
-        private static BlipSprite BaseSprite(DutyJob job)
+        internal static BlipSprite BaseSprite(DutyJob job)
         {
             switch (job)
             {

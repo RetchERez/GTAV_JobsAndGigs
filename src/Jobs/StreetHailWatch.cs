@@ -109,11 +109,11 @@ namespace JobsAndGigs.Jobs
             _hailBlip = _hailer.AddBlip();
             if (_hailBlip != null && _hailBlip.Exists())
             {
-                _hailBlip.Color = BlipColor.Yellow;
+                _hailBlip.Color = BlipColor.Blue; // a person to collect: blue, like the game's own fares
                 _hailBlip.Scale = 0.7f;
                 _hailBlip.Name = Lang.T("taxi.blip.hail");
             }
-            Help.Show(Lang.C("taxi.hail.notice"), 4500, true);
+            Help.ShowOnce("taxi.hail.notice", Lang.C("taxi.hail.notice")); // the blue blip says it from then on
         }
 
         private TaxiJob UpdateActiveHail(Ped player, Vehicle car, JobContext ctx, int stepMs)
@@ -132,9 +132,8 @@ namespace JobsAndGigs.Jobs
                 LoadStatus st = _animReq.Poll();
                 if (st == LoadStatus.Ready)
                 {
-                    Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, _hailer, car, 2000);
-                    Function.Call(Hash.TASK_PLAY_ANIM, _hailer, "taxi_hail", "hail_taxi",
-                        4.0f, -4.0f, 8000, 48, 0.0f, false, false, false);
+                    // They stop, turn to the car and keep waving (full body) until the car stops or passes, instead of waving while walking off.
+                    TaskSeq.FaceThenLoopAnim(_hailer, car, "taxi_hail", "hail_taxi");
                     Speech.Say(_hailer, NpcSpeech.Greet);
                     _animPlaying = true;
                 }
@@ -209,12 +208,19 @@ namespace JobsAndGigs.Jobs
 
         private void ClearHail(bool playForgetIt)
         {
-            if (playForgetIt && _hailer != null && _hailer.Exists() && !_hailer.IsDead
-                && Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "taxi_hail"))
+            if (_hailer != null && _hailer.Exists() && !_hailer.IsDead)
             {
-                Function.Call(Hash.TASK_PLAY_ANIM, _hailer, "taxi_hail", "forget_it",
-                    4.0f, -4.0f, 2000, 48, 0.0f, false, false, false);
-                Speech.Say(_hailer, NpcSpeech.Dismiss);
+                if (playForgetIt && Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "taxi_hail"))
+                {
+                    // Full body, so it replaces the waving loop; they go back to their day when it ends.
+                    Function.Call(Hash.TASK_PLAY_ANIM, _hailer, "taxi_hail", "forget_it",
+                        4.0f, -4.0f, 2000, 0, 0.0f, false, false, false);
+                    Speech.Say(_hailer, NpcSpeech.Dismiss);
+                }
+                else if (_animPlaying)
+                {
+                    Function.Call(Hash.CLEAR_PED_TASKS, _hailer); // stop waving and walk on
+                }
             }
             ClearHailKeepPed();
         }

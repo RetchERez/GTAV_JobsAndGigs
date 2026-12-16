@@ -14,13 +14,16 @@ using JobsAndGigs.World;
 
 namespace JobsAndGigs.Jobs
 {
-    public sealed class PaperJob : WorkJob
+    public sealed class PaperJob : WorkJob, ICountdown
     {
         public const int Houses = 8;
         public const float FirstMax = 350f, Near = 40f, Far = 450f;
         public static readonly StopType[] Homes = { StopType.Home };
         private const int Spares = 5, LegMs = 300000, ThrowGapMs = 700;
-        private const float ThrowRange = 32f, AtDoor = 3.5f;
+        private const float ThrowRange = 32f, AtDoor = 5f;
+        private const float PorchReach = 6f;              // Rockstar counts a near miss; ours did only from 4.5 m
+        private const int RockstarBaseSec = 300, RockstarPerHouseSec = 60; // their route clock: 5:00 plus 1:00 a delivery
+        private readonly JobGuide _guide = new JobGuide();
         private const string ThrowDict = "weapons@projectile@", ThrowAnim = "throw_m_fb_stand";
 
         private readonly List<Stop> _route;
@@ -32,7 +35,10 @@ namespace JobsAndGigs.Jobs
         private int _thrownAt;
         private double _seconds;
         private readonly double _expected;
-        private Vector3 _spot, _hand, _speed, _last;
+        private Vector3 _spot, _door, _hand, _speed, _last; // _door: the place as recorded, _spot: where it was put on walkable ground
+        private readonly string _timeLabel; // the TIME row's label, built once (null keeps the bar's own "TIME")
+        private bool _onRoute;              // the first house is up: _spot is a real place
+        private const IntersectFlags PaperHits = IntersectFlags.Map | IntersectFlags.Objects | IntersectFlags.Vehicles; // hedges and leaves don't stop a paper
 
         public static WorkJob Create(Vehicle veh, JobContext ctx)
         {
@@ -53,11 +59,29 @@ namespace JobsAndGigs.Jobs
                 miles += PayRules.RouteMiles(0, route[i].Distance2D(x, y));
                 x = route[i].X; y = route[i].Y;
             }
-            _expected = miles * 170 + route.Count * 12 + 30;
+            // The full tip within Rockstar's own time for a route this size; only slower than that costs some of it.
+            _expected = Math.Max(miles * 170 + route.Count * 12 + 30, RockstarBaseSec + RockstarPerHouseSec * route.Count);
             Done = route.Count;
             Estimate = Payout(ctx, 0.8, false, miles).Total;
             Done = 0;
             OfferSummary = Lang.C("paper.offer", "count", route.Count, "area", Area(route[0]), "est", Money(Estimate)) + " (" + Lang.Miles(miles) + ")";
+            _timeLabel = Lang.Has("bar.time") ? Lang.T("bar.time") : null;
+        }
+
+        /// <summary>Off the bike to throw at the door is part of the job: within 40 m of the current house the bike may wait.</summary>
+        public override bool RequiresVehicle
+        {
+            get { return !_onRoute || SpotResolver.HorizontalDistance(Game.Player.Character.Position, _spot) > Near; }
+        }
+
+        /// <summary>Like Rockstar's paper route: a timer for the full tip. Gone once it runs out (a slow round only costs some of the tip).</summary>
+        public bool CountdownMs(out int msLeft, out string label)
+        {
+            label = _timeLabel;
+            msLeft = 0;
+            if (!_onRoute || _seconds >= _expected) return false;
+            msLeft = (int)((_expected - _seconds) * 1000.0);
+            return true;
         }
 
         private int PapersLeft { get { return _route.Count + Spares - _thrown; } }
@@ -73,7 +97,9 @@ namespace JobsAndGigs.Jobs
             }
             Stop s = _route[_index];
             _spot = Pos(s);
+            _door = _spot;
             _resolved = false;
+            _onRoute = true;
             StartLeg(ctx, _spot, Places.Name(s));
             return LegMs;
         }
@@ -101,7 +127,7 @@ namespace JobsAndGigs.Jobs
             if (VehLost) return JobState.Interrupted;
             Ped player = Game.Player.Character;
             int now = Game.GameTime;
-            _seconds += dt;
+            if (!ctx.HeldByWanted) _seconds += dt; // the police hold the job: the tip clock waits
             ctx.Bars.UpdateProgressAndCount(100f * PapersLeft / (_route.Count + Spares), Done, _route.Count);
             if (_paper != null && !_flying && now >= _paperGoneAt) { ctx.Registry.Despawn(_paper); _paper = null; }
 
@@ -117,13 +143,14 @@ namespace JobsAndGigs.Jobs
                 if (!Fly(player)) return state;
                 return Landed(state, ctx);
             }
+            _guide.Show(d > ThrowRange ? "paper.obj.ride" : "paper.obj.throw", JobGuide.RunnerTalking(Veh));
             if (d > ThrowRange || now < _nextThrowAt || Math.Abs(player.Position.Z - _spot.Z) > 12f) return state;
             if (player.IsInVehicle() && !player.IsInVehicle(Veh)) return state;
             if (!_hinted)
             {
                 _hinted = true;
                 _nextThrowAt = now + 2500;
-                Help.Show(Lang.C("paper.aim"), 5000, true);
+                Help.ShowOnce("paper.aim", Lang.C("paper.aim"));
                 return state;
             }
             if (!Tap("paper.prompt.throw")) return state;
@@ -158,7 +185,7 @@ namespace JobsAndGigs.Jobs
         {
             Vector3 cam = GameplayCamera.Position, dir = GameplayCamera.Direction;
             Vector3 from = cam + dir * (cam.DistanceTo(player.Position) + 1.5f); // past the player and the bike
-            RaycastResult hit = GTA.World.Raycast(from, from + dir * 60f, IntersectFlags.Everything, player);
+            RaycastResult hit = GTA.World.Raycast(from, from + dir * 60f, PaperHits, player);
             return hit.DidHit ? hit.HitPosition : from + dir * 25f;
         }
 
@@ -191,7 +218,7 @@ namespace JobsAndGigs.Jobs
         {
             float t = (Game.GameTime - _thrownAt) / 1000f;
             Vector3 at = _hand + _speed * t - new Vector3(0f, 0f, (float)(0.5 * DropRules.Gravity) * t * t);
-            RaycastResult hit = GTA.World.Raycast(_last, at, IntersectFlags.Everything, player);
+            RaycastResult hit = GTA.World.Raycast(_last, at, PaperHits, player);
             bool own = hit.DidHit && hit.HitEntity != null && Veh.Exists() && hit.HitEntity.Handle == Veh.Handle;
             bool stop = hit.DidHit && !own;
             if (!stop && t < 4f)
@@ -208,8 +235,9 @@ namespace JobsAndGigs.Jobs
             Vector3 end = stop ? hit.HitPosition : at;
             float z;
             if (SpotResolver.TryGetGroundZ(end.X, end.Y, end.Z + 0.5f, out z) && end.Z - z < 6f) end.Z = z; // off the wall and onto the ground
-            _missed = !(SpotResolver.HorizontalDistance(end, _spot) <= DropRules.PaperReach && Math.Abs(end.Z - _spot.Z) < 4f)
-                   && SpotResolver.HorizontalDistance(_hand, _spot) > AtDoor; // right at the door it can't miss
+            // On the porch: near the door as recorded, or near where it was moved to. Right at the door it can't miss.
+            _missed = !OnPorch(end, _spot) && !OnPorch(end, _door)
+                   && SpotResolver.HorizontalDistance(_hand, _spot) > AtDoor;
             if (_paper != null && _paper.Exists())
             {
                 Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, _paper, end.X, end.Y, end.Z + 0.03f, false, false, false);
@@ -217,6 +245,11 @@ namespace JobsAndGigs.Jobs
             }
             _paperGoneAt = Game.GameTime + 12000;
             return true;
+        }
+
+        private static bool OnPorch(Vector3 end, Vector3 at)
+        {
+            return SpotResolver.HorizontalDistance(end, at) <= Math.Max(DropRules.PaperReach, PorchReach) && Math.Abs(end.Z - at.Z) < 4f;
         }
 
         /// <summary>Houses served, less a little for every wasted paper after the first and for a slow round.</summary>
