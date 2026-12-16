@@ -73,7 +73,7 @@ Get in the right vehicle to start these:
 
 - The objective shows at the bottom of the screen, and the target has a blip in the game's own colors: yellow for where to go, blue for people and your vehicle, red for fires and suspects
 - Pickups, doors and drop-offs have a marker on the ground, as in the game's own jobs
-- Leave your vehicle on the way to a stop and you're told to get back in, with a blip on it; the call only ends if you go far from it
+- Leave your vehicle on the way to a stop and you're told to get back in, with a blip on it; the call only ends if you stay far from it for two minutes
 - With a wanted level, most jobs wait while you lose the cops, and no new calls come in until you do
 - A finished job ends with a "passed" screen showing the fare, tip and total
 - Running late costs tips or pay, not the job; only a call left far too long, after a warning, goes to someone else

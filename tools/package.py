@@ -27,7 +27,11 @@ def readme_text():
     out, rows = [], []
     with open(os.path.join(ROOT, 'README.md'), encoding='utf-8') as f:
         lines = f.read().splitlines() + ['']
+    # The changelog goes at the end of README.txt, one heading level down.
+    with open(os.path.join(ROOT, 'CHANGELOG.md'), encoding='utf-8') as f:
+        lines += ['#' + l if l.startswith('#') else l for l in f.read().splitlines()] + ['']
     for line in lines:
+        line = line.replace('The full list is in [CHANGELOG.md](CHANGELOG.md).', 'The full list is in the changelog at the end of this file.')
         if line.startswith('|'):
             rows.append([c.strip() for c in line.strip('|').split('|')])
             continue
@@ -42,6 +46,11 @@ def readme_text():
         if line.startswith('# '):
             t = line[2:].upper()
             out += [t, '=' * len(t)]
+        elif line.startswith('#### '):
+            out += ['', line[5:] + ':']
+        elif line.startswith('### '):
+            t = line[4:]
+            out += ['', t, '~' * len(t)]
         elif line.startswith('## '):
             t = line[3:].upper()
             out += ['', t, '-' * len(t)]
